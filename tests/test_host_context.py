@@ -1,14 +1,34 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
 import numpy as np
 
-from npu.compile_host_context import output_hashes, probe_inputs, publish_verified
+from npu.compile_host_context import TARGET, output_hashes, probe_inputs, publish_verified, read_bound_context
 
 
 class HostContextTests(unittest.TestCase):
+    def test_compiled_probe_must_match_graph_device_binary_and_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            context = bundle / "context.onnx"
+            context.write_bytes(b"test context")
+            record = {"format": 1, "target": TARGET, "graph_sha256": "a" * 64,
+                      "context_sha256": hashlib.sha256(context.read_bytes()).hexdigest(),
+                      "onnxruntime": "1.30.0", "onnxruntime_qnn": "2.5.0"}
+            receipt = bundle / "build.json"
+            receipt.write_text(json.dumps(record))
+            args = (bundle, "a" * 64, "1.30.0", "2.5.0")
+            self.assertEqual(read_bound_context(*args), (context, record))
+            for update in ({"graph_sha256": "0" * 64}, {"context_sha256": "0" * 64},
+                           {"target": {**TARGET, "htp_arch": "73"}}, {"onnxruntime_qnn": "0.0"}):
+                with self.subTest(update=update):
+                    receipt.write_text(json.dumps({**record, **update}))
+                    with self.assertRaises(ValueError):
+                        read_bound_context(*args)
+
     def test_probe_inputs_cover_padding_and_are_reproducible(self):
         samples = list(probe_inputs(6, 3, 1, -100))
         self.assertEqual([length for length, _ in samples], [1, 4, 6])

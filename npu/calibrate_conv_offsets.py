@@ -187,7 +187,7 @@ def prepare(args):
     print(json.dumps({'prepared_convs': len(records), 'original_shape_validations': len(validation), 'path': str(path)}), flush=True)
 
 
-def runtime_session(path, npu):
+def runtime_session(path, npu, *, compiled=False):
     import onnxruntime as ort
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
@@ -197,17 +197,24 @@ def runtime_session(path, npu):
         return ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider'])
     import onnxruntime_qnn as qnn
     options.add_session_config_entry('session.disable_cpu_ep_fallback', '1')
+    if compiled:
+        options.add_session_config_entry('ep.context_enable', '0')
+        options.add_session_config_entry('ep.context_file_path', str(path.resolve()))
     options.add_provider_for_devices([d for d in ort.get_ep_devices() if d.ep_name == 'QNNExecutionProvider'],
                                     {'backend_path': qnn.get_qnn_htp_path(), 'htp_arch': '68', 'htp_performance_mode': 'burst'})
-    return ort.InferenceSession(str(path), options)
+    session = ort.InferenceSession(str(path), options)
+    session.disable_fallback()
+    return session
 
 
 def run(args):
     import onnxruntime as ort
     import onnxruntime_qnn as qnn
     if __package__:
+        from .compile_host_context import read_bound_context
         from .fidelity_runtime import qnn_backend_fingerprint
     else:
+        from compile_host_context import read_bound_context
         from fidelity_runtime import qnn_backend_fingerprint
     out = Path(args.out).resolve()
     manifest = json.loads((out / 'probe_manifest.json').read_text(encoding='utf-8'))
@@ -216,13 +223,25 @@ def run(args):
         raise ValueError('Probe model checksum changed')
     ort.register_execution_provider_library('QNNExecutionProvider', qnn.get_library_path())
     backend = Path(qnn.get_qnn_htp_path()).resolve()
-    runtime = qnn_backend_fingerprint(ort.__version__, importlib.metadata.version('onnxruntime-qnn'),
+    qnn_version = importlib.metadata.version('onnxruntime-qnn')
+    runtime = qnn_backend_fingerprint(ort.__version__, qnn_version,
                                       backend, htp_arch=68, require_auxiliary=True)
     runtime.update({'platform': platform.platform(), 'cpu_ep_fallback': False})
     arrays = {}
+    bundle = getattr(args, 'host_bundle', None)
+    context_report = None
+    htp_path = path
+    if bundle:
+        htp_path, context_report = read_bound_context(Path(bundle), manifest['probe_sha256'], ort.__version__, qnn_version)
+    io_signature = None
     for use_npu, key in [(False, 'cpu'), (True, 'htp')]:
         print('RUN', key, flush=True)
-        sess = runtime_session(path, use_npu)
+        sess = runtime_session(htp_path if use_npu else path, use_npu, compiled=bool(use_npu and bundle))
+        signature = [{item.name: (item.type, tuple(item.shape)) for item in items}
+                     for items in (sess.get_inputs(), sess.get_outputs())]
+        if use_npu and signature != io_signature:
+            raise ValueError('HTP and original CPU probe input/output signatures differ')
+        io_signature = signature
         feeds = {i.name: np.zeros(i.shape, np.float32) for i in sess.get_inputs()}
         values = sess.run(None, feeds)
         if any(not np.isfinite(value).all() for value in values):
@@ -249,6 +268,10 @@ def run(args):
               'probe_manifest_sha256': sha256(out / 'probe_manifest.json'),
               'runtime': runtime, 'shape_validation': validation, 'all_shape_validations_passed': all(v['passed'] for v in validation),
               'per_conv': summary, 'warning': manifest['warning']}
+    if context_report:
+        result['probe_host_compilation'] = {key: context_report[key] for key in
+                                            ('graph_sha256', 'context_sha256', 'target', 'optimization_mode',
+                                             'onnxruntime', 'onnxruntime_qnn', 'host_backend_sha256')}
     np.savez(out / 'zero_outputs.npz', **arrays)
     np.savez(out / 'correction_biases.npz', **offsets)
     result['correction_biases_sha256'] = sha256(out / 'correction_biases.npz')
@@ -388,6 +411,8 @@ def apply(args):
                   'warning': 'Backend-specific HTP correction changes CPU semantics. Revalidate full-model fidelity on HTP; per-Conv output QDQ uncertainty is up to one output step.'}
     if 'calibration_reuse' in result:
         provenance['calibration_reuse'] = result['calibration_reuse']
+    if 'probe_host_compilation' in result:
+        provenance['probe_host_compilation'] = result['probe_host_compilation']
     if deployment:
         provenance['source_manifest_sha256'] = deployment['source_manifest_sha256']
     write_json(target.with_suffix('.offsets.json'), provenance)
@@ -410,6 +435,7 @@ def main():
                    help='Positive count of non-unit spatial Conv shapes to compare with spatial1 (default: 3)')
     p = sub.add_parser('run', help='Run CPU and strict QNN HTP zero probes on the target Pi')
     p.add_argument('--out', required=True, help='Prepared probe directory; source npu/env.sh before running')
+    p.add_argument('--host-bundle', type=Path, help='Use the matching WSL-built zero-probe context for the HTP measurement')
     p = sub.add_parser('apply', help='Write a separate HTP-corrected ONNX model after validation')
     p.add_argument('--source', required=True, help='Exact uncorrected ONNX file used by prepare')
     p.add_argument('--out', required=True, help='Completed probe directory including calibration_results.json')

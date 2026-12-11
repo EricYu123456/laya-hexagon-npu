@@ -12,11 +12,24 @@ import time
 
 import numpy as np
 
-from npu.fidelity_runtime import (
-    artifact_metadata, attention_masks, load_bucket_manifest, qnn_backend_identity, sha256_file,
-)
+if __package__:
+    from .fidelity_runtime import artifact_metadata, attention_masks, load_bucket_manifest, qnn_backend_identity, sha256_file
+else:
+    from fidelity_runtime import artifact_metadata, attention_masks, load_bucket_manifest, qnn_backend_identity, sha256_file
 
 TARGET = {"htp_arch": "68", "soc_model": "35", "vtcm_mb": "2"}
+
+
+def read_bound_context(bundle, graph_digest, ort_version, qnn_version):
+    """Check a host context against the intended graph and the installed Pi runtime."""
+    context = bundle / "context.onnx"
+    report = json.loads((bundle / "build.json").read_text(encoding="utf-8"))
+    if (report.get("format") != 1 or report.get("target") != TARGET or report.get("graph_sha256") != graph_digest
+            or report.get("context_sha256") != sha256_file(context)):
+        raise ValueError("Host context, source graph, or target binding differs from build.json")
+    if (report.get("onnxruntime"), report.get("onnxruntime_qnn")) != (ort_version, qnn_version):
+        raise ValueError("Use matching ORT and QNN plugin versions on the host and board")
+    return context, report
 
 
 def build(graph, output, optimization):
@@ -106,14 +119,8 @@ def verify(manifest_path, model_dir, bucket, bundle, native_cache, install_cache
         raise ValueError(f"Bucket {bucket} is absent from the deployment manifest")
     artifacts = artifact_metadata(manifest_path, manifest, paths, model_dir / "model.safetensors")
     hashes = {int(key): record["sha256"] for key, record in artifacts["models"].items()}
-    context = bundle / "context.onnx"
-    report = json.loads((bundle / "build.json").read_text(encoding="utf-8"))
-    if (report.get("format") != 1 or report.get("target") != TARGET or report.get("graph_sha256") != hashes[bucket]
-            or report.get("context_sha256") != sha256_file(context)):
-        raise ValueError("Host context, source graph, or target binding differs from build.json")
     ort, qnn = _qnn_runtime()
-    if (report["onnxruntime"], report["onnxruntime_qnn"]) != (ort.__version__, importlib.metadata.version("onnxruntime-qnn")):
-        raise ValueError("Use matching ORT and QNN plugin versions on the host and board")
+    context, report = read_bound_context(bundle, hashes[bucket], ort.__version__, importlib.metadata.version("onnxruntime-qnn"))
     adapter_args = {"model_hashes": hashes, "cache_enabled": True,
                     "zero_pad_embeddings": manifest.get("zero_pad_embeddings", False),
                     "correction_metadata": manifest.get("htp_conv_offset_correction")}
