@@ -85,6 +85,7 @@ class QNNEncoder(torch.nn.Module):
         self._resident_limit = resident_limit
         self._resident_sessions = OrderedDict()
         self._shared_sessions = {}
+        self._per_question = False
         self._session = None
         self._session_bucket = None
         self._lock = threading.RLock()
@@ -128,6 +129,13 @@ class QNNEncoder(torch.nn.Module):
 
     def get_input_embeddings(self):
         return self.tok_embeddings
+
+    def enable_per_question(self):
+        """Allow different questions in one request to use different pinned graphs."""
+        if not self.bucket_paths or self._shared_sessions.keys() != self.bucket_paths.keys():
+            raise ValueError("Per-question routing requires every graph to be pinned")
+        self._per_question = True
+        self.stats["per_question"] = True
 
     def _session_options(self, ort, devices, provider_options, *, generate_path=None, cached_path=None):
         options = ort.SessionOptions()
@@ -307,10 +315,9 @@ class QNNEncoder(torch.nn.Module):
         if attention_mask.shape != input_ids.shape:
             raise ValueError("attention_mask and input_ids must have the same shape")
         batch_size, original_length = input_ids.shape
-        bucket = select_bucket(self.bucket_paths, original_length)
+        batch_bucket = select_bucket(self.bucket_paths, original_length)
         output = torch.zeros((batch_size, original_length, self.hidden_size), dtype=torch.float32)
-        # Preserve the upstream collated layout. Use one bucket per request so
-        # questions of different lengths never require reloading HTP mid-request.
+        # Validate the entire batch before starting any accelerator work.
         lengths = []
         for row in range(batch_size):
             valid = attention_mask[row].bool()
@@ -321,11 +328,15 @@ class QNNEncoder(torch.nn.Module):
 
         with self._lock:
             timing = self.stats["encoder_timing_ns"]
-            start = time.perf_counter_ns()
-            session = self._get_session(bucket)
-            timing["selection"] += time.perf_counter_ns() - start
+            sessions = {}
             for row, length in enumerate(lengths):
                 start = time.perf_counter_ns()
+                bucket = select_bucket(self.bucket_paths, length) if self._per_question else batch_bucket
+                if bucket not in sessions:
+                    sessions[bucket] = self._get_session(bucket)
+                session = sessions[bucket]
+                selected = time.perf_counter_ns()
+                timing["selection"] += selected - start
                 padded = torch.full((1, bucket), self.pad_token_id, dtype=torch.long)
                 padded[0, :length] = input_ids[row, :length]
                 embeds = self.tok_embeddings(padded).float().numpy()
@@ -348,7 +359,7 @@ class QNNEncoder(torch.nn.Module):
                 if result.shape != (1, bucket, self.hidden_size) or not np.isfinite(result).all():
                     raise RuntimeError(f"HTP returned invalid hidden states for bucket {bucket}")
                 output[row, :length] = torch.from_numpy(np.asarray(result[0, :length], dtype=np.float32))
-                timing["input"] += prepared - start
+                timing["input"] += prepared - selected
                 timing["run"] += returned - prepared
                 timing["output"] += time.perf_counter_ns() - returned
                 self.stats["npu_calls"] += 1
@@ -407,6 +418,9 @@ class NPUAgent:
         if shared:
             from npu.shared_context import load_verified
             self._fidelity_metadata["shared_contexts"] = load_verified(adapter, shared)
+        if boolean_setting("LAYA_NPU_PER_QUESTION", False):
+            adapter.enable_per_question()
+            self._fidelity_metadata["per_question"] = True
 
     def __getattr__(self, name):
         return getattr(self._agent, name)

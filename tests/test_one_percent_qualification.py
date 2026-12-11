@@ -67,6 +67,24 @@ class QualificationAuditTests(unittest.TestCase):
         self.assertEqual(len(requests[0]), 2)
         self.assertEqual(result["accelerator_stats"]["bucket_calls"], {"1024": 2})
 
+    def test_per_question_plan_checks_pinning_calls_and_absence_of_reloads(self):
+        context = [{"buckets": [768, 1024]}]
+        self.plan.update(per_question=True, shared_contexts=context, resident_session_limit=2)
+        self.candidate["candidate_assets"].update(per_question=True, shared_contexts=context)
+        calls = {"768": 1, "1024": 1}
+        stats = self.candidate["accelerator_stats_after_measurement"]
+        stats.update(bucket_calls=calls, per_question=True, resident_session_limit=2,
+                     session_evictions=0, session_creations=2)
+        row = self.candidate["records"][0]
+        row["expected_bucket_calls"] = row["accelerator_delta"]["bucket_calls"] = calls
+        self.assertTrue(self.audit()[0]["passes_one_percent"])
+        stats["session_evictions"] = 1
+        with self.assertRaisesRegex(ValueError, "reloaded"):
+            self.audit()
+        context[0]["buckets"].pop()
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            self.audit()
+
     def test_wrong_per_question_bucket_counts_are_rejected(self):
         row = self.candidate["records"][0]
         row["accelerator_delta"]["bucket_calls"] = {"768": 1, "1024": 1}
@@ -148,6 +166,29 @@ class QualificationAuditTests(unittest.TestCase):
         with patch.object(qualify, "validate_plan", return_value=plan), patch.object(qualify, "audit_suite", side_effect=[(passed, []), (failed, [])]):
             report = qualify.audit(self.root)
         self.assertFalse(report["passed"])
+
+    def test_strict_audit_counts_boundary_once_despite_an_overlapping_subset(self):
+        plan = {"suites": [{"name": "fixture"}], "scope": "example",
+                "subsets": {"subset": {"suite": "fixture", "indices": [0]}}}
+        self.write("qualification-plan.json", plan)
+        metric = decision_metrics(self.question, self.answer, self.answer)
+        values = [metric, {**metric, "total_variation": .01}]
+        with patch.object(qualify, "validate_plan", return_value=plan), patch.object(
+                qualify, "audit_suite", return_value=(qualify.gate(values), [values])):
+            self.assertTrue(qualify.audit(self.root)["passed"])
+            strict = qualify.audit(self.root, require_every_question=True)
+        self.assertTrue(strict["passes_suite_thresholds"])
+        self.assertFalse(strict["passed"])
+        self.assertEqual(strict["questions_outside_one_percent"], 1)
+
+    def test_incomplete_evidence_cannot_report_zero_individual_errors(self):
+        plan = {"suites": [{"name": "unavailable"}], "scope": "example", "subsets": {}}
+        self.write("qualification-plan.json", plan)
+        with patch.object(qualify, "validate_plan", return_value=plan), patch.object(
+                qualify, "audit_suite", side_effect=FileNotFoundError("missing")):
+            result = qualify.audit(self.root, require_every_question=True)
+        self.assertFalse(result["passed"])
+        self.assertIsNone(result["questions_outside_one_percent"])
 
     def test_legacy_inventory_preserves_actual_historical_inputs(self):
         legacy = qualify.read_json(qualify.ROOT / "tests/legacy-fidelity-probes.json")

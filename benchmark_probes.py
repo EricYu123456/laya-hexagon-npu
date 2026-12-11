@@ -5,6 +5,7 @@ This supplementary suite does not replace the pinned held-out benchmark.
 Reference capture always imports the unchanged upstream ``laya`` package.
 """
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -35,9 +36,11 @@ def validate_suite(value):
     return value
 
 
-def expected_bucket_calls(tokens, buckets):
-    # Upstream Laya collates every question in one predict call. QNNEncoder
-    # chooses the bucket once from that collated batch's maximum length.
+def expected_bucket_calls(tokens, buckets, *, per_question=False):
+    if type(per_question) is not bool:
+        raise ValueError("Invalid per-question routing setting")
+    if per_question:
+        return dict(Counter(str(select_bucket(buckets, item["tokens"])) for item in tokens.values()))
     bucket = str(select_bucket(buckets, max(item["tokens"] for item in tokens.values())))
     return {bucket: len(tokens)}
 
@@ -102,7 +105,7 @@ def main(argv=None):
                                       for k, v in bucket_counts.items()
                                       if v - previous_counts.get(str(k), 0)}}
             buckets = report["candidate_assets"]["supported_buckets"]
-            expected = expected_bucket_calls(tokens, buckets)
+            expected = expected_bucket_calls(tokens, buckets, per_question=report["candidate_assets"].get("per_question", False))
             record["accelerator_delta"] = delta
             record["expected_bucket_calls"] = expected
             record["npu_execution_verified"] = (delta["npu_calls"] == len(probe["questions"])

@@ -75,7 +75,8 @@ def worker(args, cases, backend, output):
     load_seconds = time.perf_counter() - started
     records = {case["id"]: {"samples_ms": []} for case in cases}
     order = []
-    buckets = agent.fidelity_metadata()["supported_buckets"] if backend == "npu" else []
+    assets = agent.fidelity_metadata() if backend == "npu" else {}
+    buckets = assets.get("supported_buckets", [])
 
     def predict(case, warmup):
         state, questions = case["state"], case["questions"]
@@ -100,7 +101,7 @@ def worker(args, cases, backend, output):
             after = accelerator_stats(agent)
             bucket_counts = {k: v - before["bucket_calls"].get(k, 0)
                              for k, v in after["bucket_calls"].items() if v != before["bucket_calls"].get(k, 0)}
-            if (bucket_counts != expected_bucket_calls(row["tokens"], buckets)
+            if (bucket_counts != expected_bucket_calls(row["tokens"], buckets, per_question=assets.get("per_question", False))
                     or after["npu_calls"] - before["npu_calls"] != len(questions) or after["cpu_fallbacks"]):
                 raise ValueError(f"Strict encoder execution not verified for {case['id']}")
             item.update(bucket_calls=bucket_counts, session_loads=after["session_creations"] - before["session_creations"])

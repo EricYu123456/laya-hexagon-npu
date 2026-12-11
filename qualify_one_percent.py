@@ -74,11 +74,24 @@ def gate(metrics):
             "questions_outside_one_percent": outside, "every_question_within_one_percent": bool(metrics) and outside == 0}
 
 
-def bucket_calls(tokens, buckets):
-    maximum = max(t["tokens"] for t in tokens.values())
-    bucket = next((b for b in buckets if b >= maximum), None)
-    require(bucket is not None, "Input exceeds frozen graph capacity")
-    return {str(bucket): len(tokens)}
+def bucket_calls(tokens, buckets, *, per_question=False):
+    lengths = [t["tokens"] for t in tokens.values()]
+    calls = {}
+    for length in lengths if per_question else [max(lengths)] * len(lengths):
+        bucket = next((b for b in buckets if b >= length), None)
+        require(bucket is not None, "Input exceeds frozen graph capacity")
+        calls[str(bucket)] = calls.get(str(bucket), 0) + 1
+    return calls
+
+
+def check_routing(plan):
+    per_question = plan.get("per_question", False)
+    require(type(per_question) is bool, "Invalid per-question setting")
+    if per_question:
+        graphs = sorted(map(int, plan["graph_sha256_by_bucket"]))
+        pinned = sorted(b for group in plan.get("shared_contexts", []) for b in group["buckets"])
+        require(pinned == graphs and plan.get("resident_session_limit", 1) >= len(graphs),
+                "Per-question routing requires every graph to be pinned exactly once")
 
 
 def validate_tokens(probe, tokens, output):
@@ -225,12 +238,14 @@ def prepare(args):
             "historical_inventory_sha256": INVENTORY_SHA256,
             "selected_head": selected_head, "resident_session_limit": resident_limit, "mapped_checkpoint": mapped_checkpoint,
             "shared_contexts": groups,
+            "per_question": boolean_setting("LAYA_NPU_PER_QUESTION", False),
             "harness_sha256": {p: sha256_file(ROOT / p) for p in qualification_sources(selected_head, mapped_checkpoint, groups)},
             "suites": entries,
             "subsets": {"typed-historical-heldout": {"suite": "typed-decisions-full", "indices": heldout["selection"]},
                         "typed-development": {"suite": "typed-decisions-full", "indices": list(range(1, 400, 25))},
                         "legacy-accuracy-probes": {"suite": "legacy", "indices": list(range(4))},
                         "legacy-service-requests": {"suite": "legacy", "indices": list(range(4, 7))}}}
+    check_routing(plan)
     write_json(output / "qualification-plan.json", plan)
     print(f"Frozen {len(entries)} complete suites / {sum(e['decisions'] for e in entries)} decisions in {output}")
 
@@ -245,6 +260,7 @@ def validate_plan(directory):
     require(isinstance(plan.get("shared_contexts", []), list), "Invalid shared contexts")
     limit = plan.get("resident_session_limit", 1)
     require(type(limit) is int and limit >= 1, "Invalid resident session limit")
+    check_routing(plan)
     require(plan.get("historical_inventory_sha256") == INVENTORY_SHA256, "Qualification inventory differs")
     require(plan.get("source_typed_reference_sha256") == inventory["typed-decisions-full"]["reference_sha256"]
             and plan.get("source_typed_dataset_sha256") == PARQUET_SHA256, "Original typed source binding differs")
@@ -328,6 +344,9 @@ def audit_suite(entry, plan, directory):
     require(assets.get("selected_head", False) is plan.get("selected_head", False), "Selected-head setting differs")
     require(assets.get("mapped_checkpoint", False) is plan.get("mapped_checkpoint", False), "Checkpoint loader differs")
     require(assets.get("shared_contexts", []) == plan.get("shared_contexts", []), "Shared context evidence differs")
+    check_routing(plan)
+    per_question = plan.get("per_question", False)
+    require(assets.get("per_question", False) is per_question, "Per-question setting differs")
     buckets = sorted(int(k) for k in graphs)
     require(assets.get("supported_buckets") == buckets, "Supported buckets differ")
     require([p["id"] for p in suite] == [r["id"] for r in candidate["records"]], "Candidate complete coverage/order differs")
@@ -338,7 +357,7 @@ def audit_suite(entry, plan, directory):
         require(actual["tokens"] == original["tokens"] and actual.get("tokens_equal") is True
                 and actual.get("reported_tokens_equal") is True
                 and actual["output"]["usage"] == original["output"]["usage"], "Token/marker inputs differ")
-        calls = bucket_calls(actual["tokens"], buckets)
+        calls = bucket_calls(actual["tokens"], buckets, per_question=per_question)
         require(actual.get("npu_execution_verified") is True and actual.get("expected_bucket_calls") == calls
                 and actual.get("accelerator_delta") == {"npu_calls": len(probe["questions"]), "cpu_fallbacks": 0, "bucket_calls": calls},
                 "Missing actual per-request NPU execution proof")
@@ -349,6 +368,10 @@ def audit_suite(entry, plan, directory):
         per_request.append(list(metrics.values()))
         all_metrics.extend(metrics.values())
     stats = candidate.get("accelerator_stats_after_measurement") or {}
+    require(stats.get("per_question", False) is per_question, "Measured per-question setting differs")
+    if per_question:
+        require(stats.get("session_evictions") == 0 and stats.get("session_creations") == len(buckets),
+                "Per-question inference reloaded a session")
     if plan.get("selected_head"):
         head = stats.get("selected_head") or {}
         require(head.get("calls", 0) > 0 and 0 < head.get("selected_query_rows", 0) < head.get("full_query_rows", 0),
@@ -373,7 +396,7 @@ def audit_suite(entry, plan, directory):
     return result, per_request
 
 
-def audit(directory, output_path=None):
+def audit(directory, output_path=None, *, require_every_question=False):
     plan = validate_plan(directory)
     results, metrics, errors = {}, {}, {}
     for entry in plan["suites"]:
@@ -384,17 +407,25 @@ def audit(directory, output_path=None):
     for name, subset in plan["subsets"].items():
         if subset["suite"] in metrics:
             results[name] = gate([metric for i in subset["indices"] for metric in metrics[subset["suite"]][i]])
-    passed = not errors and all(r["passes_one_percent"] for r in results.values())
+    suite_pass = not errors and bool(results) and all(r["passes_one_percent"] for r in results.values())
+    strict_pass = suite_pass and all(r["every_question_within_one_percent"] for r in results.values())
+    # The subsets repeat original questions. Count each question only in its full suite.
+    outside = None if errors else sum(results[e["name"]]["questions_outside_one_percent"] for e in plan["suites"])
+    passed = strict_pass if require_every_question else suite_pass
     report = {"kind": "laya_one_percent_audit", "created_utc": datetime.now(timezone.utc).isoformat(),
               "plan_sha256": sha256_file(directory / "qualification-plan.json"), "criteria": THRESHOLDS,
+              "require_every_question": require_every_question, "passes_suite_thresholds": suite_pass,
+              "every_question_within_one_percent": strict_pass, "questions_outside_one_percent": outside,
               "scope": plan["scope"], "passed": passed, "suites_and_subsets": results, "evidence_errors": errors,
               "notes": ["Each full suite and declared historical subset must pass; pooling cannot hide failures.",
                         "Overlapping typed subsets and MASSIVE translations are not independent examples.",
-                        "The 1% limits apply to decision mismatch and mean TV, not every individual probability.",
+                        "Suite thresholds apply to decision mismatch and mean TV.",
+                        "Strict mode also requires a matching decision and TV below 0.01 on every question.",
                         "This historical regression audit makes no new independent held-out generalization claim."]}
     if output_path:
         write_json(output_path, report)
-    print(json.dumps({"passed": passed, "errors": errors,
+    print(json.dumps({"passed": passed, "errors": errors, "passes_suite_thresholds": suite_pass,
+                      "every_question_within_one_percent": strict_pass, "questions_outside_one_percent": outside,
                       "suites": {k: {"decisions": v["fidelity"]["decisions"],
                                       "decision_error_percent": v["fidelity"]["decision_error_percent"],
                                       "mean_tv": v["fidelity"]["total_variation"]["mean"],
@@ -419,6 +450,7 @@ def run(args):
     env = os.environ.copy()
     env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1",
                LAYA_NPU_SELECTED_HEAD="1" if plan.get("selected_head") else "0",
+               LAYA_NPU_PER_QUESTION="1" if plan.get("per_question") else "0",
                LAYA_NPU_MAPPED_CHECKPOINT="1" if plan.get("mapped_checkpoint") else "0",
                LAYA_NPU_SHARED_CONTEXT=os.pathsep.join(item["directory"] for item in plan.get("shared_contexts", [])),
                LAYA_NPU_RESIDENT_SESSIONS=str(plan.get("resident_session_limit", 1)))
@@ -437,7 +469,8 @@ def run(args):
             completed = subprocess.run(command, env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         print(f"{entry['name']}: exit {completed.returncode}; evidence {dest}", flush=True)
         # Numerical failures still leave complete reports; every other suite runs.
-    return audit(directory, args.audit_output or directory / "one-percent-audit.json")["passed"]
+    return audit(directory, args.audit_output or directory / "one-percent-audit.json",
+                 require_every_question=args.require_every_question)["passed"]
 
 
 def main(argv=None):
@@ -457,6 +490,8 @@ def main(argv=None):
         child.add_argument("--output-dir", type=Path, required=True)
     for child in (run_parser, audit_parser):
         child.add_argument("--audit-output", type=Path, help="New audit JSON path; existing evidence is never overwritten")
+        child.add_argument("--require-every-question", action="store_true",
+                           help="Also require zero decision mismatches and TV strictly below 0.01 for each question")
     args = parser.parse_args(argv)
     if args.command == "prepare":
         prepare(args)
@@ -464,7 +499,8 @@ def main(argv=None):
     if args.command == "run":
         require(args.threads > 0, "Thread count must be positive")
         return 0 if run(args) else 1
-    return 0 if audit(args.output_dir.resolve(), args.audit_output)["passed"] else 1
+    return 0 if audit(args.output_dir.resolve(), args.audit_output,
+                      require_every_question=args.require_every_question)["passed"] else 1
 
 
 if __name__ == "__main__":

@@ -44,6 +44,28 @@ class EncoderContractTests(unittest.TestCase):
         self.assertEqual(encoder.stats["npu_calls"], 2)
         self.assertEqual(encoder.stats["cpu_fallbacks"], 0)
 
+    def test_per_question_requires_all_graphs_and_preserves_batch_layout(self):
+        encoder = QNNEncoder(TinyEncoder(), {2: "small.onnx", 8: "large.onnx"}, resident_limit=2)
+        sizes = []
+
+        def infer(_, feed):
+            sizes.append(feed["inputs_embeds"].shape[1])
+            return [feed["inputs_embeds"]]
+
+        encoder._shared_sessions[2] = SimpleNamespace(run=infer)
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            encoder.enable_per_question()
+        encoder._shared_sessions[8] = SimpleNamespace(run=infer)
+        encoder.enable_per_question()
+        ids = torch.tensor([[11, 12, 0, 0], [7, 8, 9, 10], [3, 0, 0, 0]])
+        hidden = encoder(ids, ids.ne(0)).last_hidden_state
+        self.assertEqual(sizes, [2, 8, 2])
+        self.assertEqual(encoder.stats["bucket_calls"], {"2": 2, "8": 1})
+        self.assertEqual(encoder.stats["session_creations"], 0)
+        expected = encoder.tok_embeddings(ids)
+        expected[ids == 0] = 0
+        torch.testing.assert_close(hidden, expected)
+
     def test_provider_failure_propagates_without_fallback(self):
         encoder = QNNEncoder(TinyEncoder(), {8: "model.onnx"})
         session = SimpleNamespace(run=Mock(side_effect=RuntimeError("HTP graph failed")))

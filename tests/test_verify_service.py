@@ -43,6 +43,7 @@ class ServiceVerifierTests(unittest.TestCase):
                        'supported_buckets': [768, 1024], 'npu_calls': 1, 'bucket_calls': {'768': 1},
                        'cpu_fallbacks': 0, 'context_cache_hits': 1, 'context_cache_misses': 0, 'context_cache_errors': 0}
         self.wrong_bucket = False
+        self.short_bucket = '768'
         self.http_calls = []
 
     def fake_http(self, base, endpoint, body=None, timeout=120):
@@ -52,7 +53,7 @@ class ServiceVerifierTests(unittest.TestCase):
         index = next((i for i, p in enumerate(self.suite) if p['state'] == body['state']), None)
         if index is None:
             return 422, {'detail': 'validation error'}, .2
-        bucket = '1024' if body['state'] == 'long' and not self.wrong_bucket else '768'
+        bucket = '1024' if body['state'] == 'long' and not self.wrong_bucket else self.short_bucket
         self.health['npu_calls'] += 1
         self.health['bucket_calls'][bucket] = self.health['bucket_calls'].get(bucket, 0) + 1
         return 200, {**copy.deepcopy(self.npu_records[index]['output']), 'elapsed_ms': 1.0, 'checkpoint': 'multilingual'}, 1.5
@@ -81,6 +82,18 @@ class ServiceVerifierTests(unittest.TestCase):
         self.assertEqual(report['health_after']['npu_calls'], 4)
         self.assertEqual(len(report['invalid_requests']), 5)
         self.assertTrue(all(r['http_status'] == 422 and r['accelerator_delta']['npu_calls'] == 0 for r in report['invalid_requests']))
+
+    def test_short_graphs_can_prove_transitions_in_both_directions(self):
+        self.short_bucket = '64'
+        buckets = [64, 192, 256, 384, 768, 1024]
+        self.health.update(supported_buckets=buckets, bucket_calls={'64': 1})
+        self.expected['candidate_assets']['supported_buckets'] = buckets
+        self.expected['accelerator_stats_after_measurement']['bucket_calls'] = {'64': 2, '1024': 1}
+        for row in (self.npu_records[0], self.npu_records[2]):
+            row['expected_bucket_calls'] = row['accelerator_delta']['bucket_calls'] = {'64': 1}
+        code, report = self.run_verifier()
+        self.assertEqual(code, 0)
+        self.assertTrue(report['long_short_transition_verified'])
 
     def test_wrong_bucket_is_not_hidden_by_correct_answers(self):
         self.wrong_bucket = True

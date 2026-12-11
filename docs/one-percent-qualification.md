@@ -12,6 +12,14 @@ and actual QNN HTP encoder execution with zero CPU EP fallback. Existing 5% pass
 flags are not used for this decision. Probabilities and decision differences are
 recomputed from raw original and candidate answers.
 
+For a stricter check, pass `--require-every-question` to `run` or `audit`. This additionally requires identical decisions and total variation **strictly below** 0.01 on each question. The summary shows both outcomes and counts each question once across the nine full suites. The count is unavailable if evidence is incomplete. The archived 2026-10-03 run passes the suite thresholds and fails the individual check.
+
+```bash
+python qualify_one_percent.py audit --output-dir reports/qualification-2026-10-03 --require-every-question
+```
+
+The command above returns exit code 1. To test the same condition together with speed, use the [Pi latency benchmark](pi-latency.md) with `--require-every-question` on your selected requests.
+
 | Suite | Requests | Decisions | Maximum mismatches at 1% |
 | --- | ---: | ---: | ---: |
 | Complete typed-decisions public split | 400 | 2,000 | 20 |

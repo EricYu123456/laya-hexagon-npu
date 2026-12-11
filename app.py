@@ -103,6 +103,8 @@ async def lifespan(app):
                  'cpu_fallbacks': 0}
     if DEVICE == 'npu':
         readiness['supported_buckets'] = list(buckets)
+        if candidate.npu_stats.get('per_question'):
+            readiness['per_question'] = True
     agent = candidate
     try:
         yield
@@ -121,6 +123,9 @@ def health():
         for key in ('cpu_fallbacks', 'npu_calls', 'context_cache_hits', 'context_cache_misses', 'context_cache_errors'):
             details[key] = stats[key]
         details['bucket_calls'] = dict(stats['bucket_calls'])
+        for key in ('session_creations', 'session_evictions', 'session_load_ns'):
+            if key in stats:
+                details[key] = stats[key]
     return {'status': 'ready', 'checkpoint': CHECKPOINT, 'device': DEVICE, 'threads': torch.get_num_threads(), 'revision': (ROOT / 'models/revision.txt').read_text().strip(), **details}
 
 @app.post('/predict')

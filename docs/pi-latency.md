@@ -51,3 +51,19 @@ Both workers pause before each timed prediction. Warmups run without pauses and 
 For each NPU prediction, `timing_ms` splits elapsed time into session selection (including any reload), input preparation, the ONNX Runtime call, output validation and copying, and the remaining work (`other`). The remainder includes tokenization and the CPU decision head. The runtime call includes input and output transfers. The narrower `session_load_ms` counter overlaps selection and must only be counted once.
 
 Set `LAYA_NPU_SELECTED_HEAD=1` to evaluate a shorter final step in the FP32 CPU decision head. Laya reads the summary token at position zero and the option markers from the last Transformer layer. This setting computes those query rows while keeping all input keys and values available to attention. Upstream Laya still scores the options and formats its answers. The original full head is the default. Different FP32 kernel reduction orders can change the last digits, so run the fidelity qualification with the same setting. New qualification plans record the head choice, its code hash when enabled, and the resident-session limit.
+
+### Different lengths within one request
+
+By default, all questions in a request use the smallest graph that fits the longest question. For example, lengths 403, 379, 377, 346 and 370 all use a 768-token graph in the six-length setup. With `LAYA_NPU_PER_QUESTION=1`, only the first question uses 768. The other four use 384. Laya receives the same padded output layout in the original question order.
+
+This option requires every graph to be pinned at startup to prevent mid-request session reloads. After the [six-graph setup](host-contexts.md#pin-long-graphs-without-compiling-them-again), compare both policies on three mixed requests from the development subset.
+
+```bash
+for policy in 0 1; do
+  LAYA_NPU_PER_QUESTION="$policy" taskset -c 4-7 python benchmark_latency.py \
+    --plan reports/evaluation-plans/pi-latency-mixed-questions.json \
+    --pattern alternating --require-no-reloads --output ".work/questions-$policy.json"
+done
+```
+
+Shorter graphs can change the numerical result. Set the same policy when preparing a [new qualification](one-percent-qualification.md). Its frozen plan includes the policy and the verified context receipts. The audit checks the per-request bucket counts, session creations and evictions against the selected policy.

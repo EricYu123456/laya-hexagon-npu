@@ -15,6 +15,12 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(probes.expected_bucket_calls({"a": {"tokens": 760}, "b": {"tokens": 790}},
                                                       [768, 1024]), {"1024": 2})
 
+    def test_per_question_counts_follow_each_rows_length(self):
+        tokens = {"a": {"tokens": 41}, "b": {"tokens": 65}, "c": {"tokens": 64}}
+        self.assertEqual(probes.expected_bucket_calls(tokens, [64, 192], per_question=True), {"64": 2, "192": 1})
+        with self.assertRaises(ValueError):
+            probes.expected_bucket_calls(tokens, [64, 192], per_question="false")
+
     def test_stale_npu_counters_cannot_certify_a_probe(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from benchmark_fidelity import decision_metrics, json_hash, sha256_file, summarize_decisions
+from benchmark_probes import expected_bucket_calls
 
 
 def http_json(base, endpoint, body=None, timeout=120):
@@ -87,6 +88,7 @@ def load_inputs(args):
         if [r['id'] for r in expected['records']] != [p['id'] for p in suite]:
             raise ValueError('Expected NPU report is incomplete')
         buckets = sorted(expected.get('candidate_assets', {}).get('supported_buckets', []))
+        per_question = expected.get('candidate_assets', {}).get('per_question', False)
         if not buckets:
             raise ValueError('Expected NPU report has no supported buckets')
         total_calls, total_buckets = 0, {}
@@ -97,15 +99,16 @@ def load_inputs(args):
                     or candidate.get('reported_tokens_equal') is not True
                     or candidate.get('output', {}).get('usage') != original['output']['usage']):
                 raise ValueError('Expected NPU report input/token identity differs from the reference')
-            bucket = next((b for b in buckets if b >= max(t['tokens'] for t in original['tokens'].values())), None)
+            counts = expected_bucket_calls(original['tokens'], buckets, per_question=per_question)
             calls = len(probe['questions'])
-            expected_delta = {'npu_calls': calls, 'cpu_fallbacks': 0, 'bucket_calls': {str(bucket): calls}}
-            if (bucket is None or candidate.get('npu_execution_verified') is not True
+            expected_delta = {'npu_calls': calls, 'cpu_fallbacks': 0, 'bucket_calls': counts}
+            if (candidate.get('npu_execution_verified') is not True
                     or candidate.get('accelerator_delta') != expected_delta
                     or candidate.get('expected_bucket_calls') != expected_delta['bucket_calls']):
                 raise ValueError('Expected NPU report does not verify actual encoder execution')
             total_calls += calls
-            total_buckets[str(bucket)] = total_buckets.get(str(bucket), 0) + calls
+            for bucket, count in counts.items():
+                total_buckets[bucket] = total_buckets.get(bucket, 0) + count
         stats = expected.get('accelerator_stats_after_measurement', {})
         if (stats.get('cpu_fallbacks') != 0 or stats.get('npu_calls') != total_calls
                 or stats.get('bucket_calls') != total_buckets):
@@ -147,6 +150,10 @@ def main(argv=None):
                     raise RuntimeError('Service readiness deadline expired') from error
                 time.sleep(1)
         report['health_before'] = first
+        per_question = first.get('per_question', False)
+        if expected is not None and (expected['candidate_assets'].get('per_question', False) is not per_question
+                                     or expected['candidate_assets']['supported_buckets'] != first['supported_buckets']):
+            raise ValueError('Service graph selection differs from standalone report')
         invalid = [
             {'state': 'test', 'questions': {}},
             {'state': 'test', 'questions': {'q': {'type': 'choice', 'instructions': 'Choose.', 'criteria': ['one']}}},
@@ -167,8 +174,8 @@ def main(argv=None):
         metrics, buckets_seen = [], []
         for position, (probe, original) in enumerate(zip(suite, reference['records'])):
             before = health(args.base_url, args.timeout)
-            maximum = max(t['tokens'] for t in original['tokens'].values())
-            bucket = next(b for b in sorted(before['supported_buckets']) if b >= maximum)
+            counts = expected_bucket_calls(original['tokens'], first['supported_buckets'], per_question=per_question)
+            bucket = max(map(int, counts))
             status, answer, elapsed = http_json(args.base_url, '/predict',
                                                {k: probe[k] for k in ['state', 'questions']}, args.timeout)
             if status != 200:
@@ -176,7 +183,7 @@ def main(argv=None):
             after = health(args.base_url, args.timeout)
             changes = delta(before, after)
             correct_delta = (changes['npu_calls'] == len(probe['questions']) and
-                             changes['bucket_calls'] == {str(bucket): len(probe['questions'])} and
+                             changes['bucket_calls'] == counts and
                              changes['cpu_fallbacks'] == 0 and changes['context_cache_errors'] == 0 and
                              changes['context_cache_misses'] == 0)
             values = {qid: decision_metrics(q, original['output']['answers'][qid], answer['answers'][qid])
@@ -185,7 +192,7 @@ def main(argv=None):
             usage_equal = answer.get('usage') == original['output']['usage']
             matches_npu = None if expected is None else all(answer.get(k) == expected['records'][position]['output'].get(k) for k in ['answers', 'usage', 'model'])
             record = {'id': probe['id'], 'http_status': status, 'http_elapsed_ms': elapsed,
-                      'api_elapsed_ms': answer.get('elapsed_ms'), 'expected_bucket': bucket,
+                      'api_elapsed_ms': answer.get('elapsed_ms'), 'expected_bucket': bucket, 'expected_bucket_calls': counts,
                       'accelerator_delta': changes, 'npu_execution_verified': correct_delta,
                       'reported_tokens_equal': usage_equal, 'standalone_npu_outputs_equal': matches_npu,
                       'output': answer, 'decisions': values}
@@ -195,7 +202,9 @@ def main(argv=None):
             if not correct_delta or not usage_equal or matches_npu is False or answer.get('checkpoint') != after['checkpoint']:
                 raise ValueError('HTTP response/counter/deployment equivalence check failed')
         transitions = list(zip(buckets_seen, buckets_seen[1:]))
-        report['long_short_transition_verified'] = ((768, 1024) in transitions and (1024, 768) in transitions)
+        report['long_short_transition_verified'] = (
+            any(a < 1024 and b == 1024 for a, b in transitions)
+            and any(a == 1024 and b < 1024 for a, b in transitions))
         report['overall'] = summarize_decisions(metrics)
         report['health_after'] = health(args.base_url, args.timeout)
         report['development_fidelity_passed'] = (report['overall']['decision_error_percent'] <= 5 and
