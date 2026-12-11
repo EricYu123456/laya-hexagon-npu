@@ -1,0 +1,21 @@
+{
+  "backend": {
+    "backend_sha256": "2d036a256fd3d900500056d410507017527b7ddfb3599f89e1be2f27c71a7182",
+    "htp_arch": 68,
+    "onnxruntime": "1.30.0",
+    "onnxruntime_qnn": "2.5.0",
+    "skel_sha256": "23257c721411da2d758a4757c80a14999acfebdec30916c1e7330f85c7b77d85",
+    "stub_sha256": "737b5bb0c1f51fef665c41f35fecae713ca8d2456a45c229b2cef7c299f4db23"
+  },
+  "build_sha256": "e033b152112d04ff81e5abfccf009e75720c39021bf9bf9f3eb30a157aba38a3",
+  "graph_sha256": {
+    "768": "a3ba4ac988f726d61d06543e723612e63c3047fe53d9133b8a7b5858a7365003"
+  },
+  "probes": {
+    "768": {
+      "1": "d436e2d88e7b30c006f8b23fc28572d35ce59eccc69ac9953864425a3b2826b1",
+      "512": "c3158d2393bc0ba49fea9b66281d5ac52c3fc1e839b9f60664f46c0a539a8352",
+      "768": "dcc3858a3ea41258db1b2bf8f545cd7c8ec78ce1d467cdc9e4eb95559e450ddb"
+    }
+  }
+}

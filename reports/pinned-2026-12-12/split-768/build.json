@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "kind": "split",
+  "target": {
+    "htp_arch": "68"
+  },
+  "onnxruntime": "1.30.0",
+  "onnxruntime_qnn": "2.5.0",
+  "native_context_sha256": "fdf520d2854bf1831bc2a953769d8864e54940f2dada6223b739f8742c12d52a",
+  "graph_sha256": {
+    "768": "a3ba4ac988f726d61d06543e723612e63c3047fe53d9133b8a7b5858a7365003"
+  },
+  "files": {
+    "backbone_768_a16w8-ctx.onnx": "b7c419c231fc662b8db3eb65536228d1b632ca57deff92f4bb7a7eaafcc6b35b",
+    "backbone_768_a16w8-ctx_qnn.bin": "5ce12cc0c73fcb8433f528e1e541bbd625359d76b0d2acc60d05cffbc7a788a2"
+  }
+}

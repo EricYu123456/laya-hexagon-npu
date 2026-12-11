@@ -1,0 +1,14 @@
+{
+  "v4-latency": {
+    "cgroup_peak_bytes": 2284929024,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v4-split": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 1059,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

@@ -172,6 +172,8 @@ The [short-input Pi measurements](reports/short-input-2026-12-12/) cover an expe
 
 For workloads that switch lengths frequently, [shared QNN weights](docs/host-contexts.md#keep-several-input-lengths-in-one-binary) let the service load several graphs together. In the [four-length Pi test](reports/switch-2026-12-12/), all 20 timed requests reused resident sessions. Sharing reduced the benchmark memory peak from 3.30 GiB with four independent graphs to 2.27 GiB. Complete predictions ran at 1.68–2.18× the speed of the native CPU on those requests.
 
+In the [six-length test](reports/pinned-2026-12-12/), the four short graphs shared weights and two long graphs used independent binaries. All **35 timed requests** ran without a session reload. Agent startup took 23.32 seconds and the benchmark peaked at 2.13 GiB. Three of seven cases achieved at least 2× speedup with matching decisions and less than 1% total variation on every answer. See the [setup and trade-offs](docs/host-contexts.md#pin-long-graphs-without-compiling-them-again).
+
 To compare original CPU Laya and the strict NPU encoder on your Pi, run the [same-board latency benchmark](docs/pi-latency.md). It measures a complete prediction on identical requests and reports the CPU and NPU times for each case. Use the alternating request order to include the cost of switching input lengths.
 
 | Same 16 development cases / 80 decisions on the Pi | Mean case latency | Corrected 768 graph |
