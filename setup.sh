@@ -33,5 +33,6 @@ pip install --upgrade pip
 pip install -r requirements.txt
 
 echo "=== Setup complete! ==="
-echo "To convert or download models, run: ./download_models.sh"
-echo "To start the service: uvicorn app:app --host 0.0.0.0 --port 8000"
+echo "Download the pinned upstream checkpoint with: HF_HUB_OFFLINE=0 .venv/bin/python download.py"
+echo "Build and calibrate the 768- and 1024-token NPU graphs using docs/build-fidelity.md."
+echo "See the README Quickstart Guide to prepare the context cache and start the systemd user service."

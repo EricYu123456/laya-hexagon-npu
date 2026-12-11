@@ -168,6 +168,8 @@ All nine suites pass separately: **3,263 decisions in 1,593 requests**. The over
 
 ### Measured Latency and Memory
 
+To compare original CPU Laya and the strict NPU encoder on your Pi, run the [same-board latency benchmark](docs/pi-latency.md). It measures a complete prediction on identical requests and reports the CPU and NPU times for each case. Use the alternating request order to include the cost of switching input lengths.
+
 | Same 16 development cases / 80 decisions on the Pi | Mean case latency | Corrected 768 graph |
 | --- | ---: | ---: |
 | September 29 baseline | 4.764 s | 111.36 MiB |
@@ -226,12 +228,29 @@ The HTTP API accepts **1–4 questions**, **2–12 options for choice/score**, a
 ## Documentation
 
 - [Build and calibration recipes](docs/build-fidelity.md)
+- [Compile a QNN context on WSL2 and verify it on the Pi](docs/host-contexts.md)
 - [Deployment, verification and rollback](docs/deployment.md)
 - [Measure same-board CPU and NPU latency](docs/pi-latency.md)
 - [Fidelity methodology and reproducible evaluations](docs/fidelity-method.md)
 - [One-percent historical qualification](docs/one-percent-qualification.md)
 - [Recorded reports and raw outputs](reports/README.md)
 - [Historical technical report](npu/REPORT.md) — describes the earlier truncated/clamped model; its latency and accuracy claims do not apply to this version.
+
+## Run the CPU checks
+
+Contributors can run the unit tests and recompute the archived hardware fidelity results on x86-64 Linux or WSL2 with Python 3.12. The audit reads the original and NPU predictions committed to this repository. These checks also run in [GitHub Actions](.github/workflows/cpu-tests.yml).
+
+```bash
+python3.12 -m venv .venv-test
+source .venv-test/bin/activate
+python -m pip install -r requirements-fidelity-build.txt fastapi==0.141.1 pydantic==2.13.5 starlette==1.6.0
+export HF_HUB_OFFLINE=1 USE_TF=0 TOKENIZERS_PARALLELISM=false
+python -m unittest discover -s tests
+python -m unittest test_benchmark_fidelity
+python qualify_one_percent.py audit --output-dir reports/qualification-2026-10-03
+```
+
+For performance changes, include the Pi model, graph manifest, CPU affinity, request lengths, CPU and NPU timings, and the fidelity results from the same candidate. The [latency guide](docs/pi-latency.md) describes the benchmark inputs and acceptance options.
 
 ## Author & License
 
