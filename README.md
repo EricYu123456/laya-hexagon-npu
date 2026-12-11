@@ -16,7 +16,7 @@ The qualified graph set meets **≤1% decision mismatch and ≤1% mean total var
 - **Original input capacity:** preserves Laya's 1024-token sequence and 256-token question/head budgets, using 768- and 1024-token graphs without imposing extra truncation.
 - **Multilingual structured decisions:** supports `choice`, `noul` and `score`, including English, Traditional Chinese and Simplified Chinese evaluation.
 - **Ready-to-use API and UI:** browser demo at `/`, interactive API documentation at `/docs`, and `/health` with readiness, bucket usage and NPU counters.
-- **Deployment controls:** persistent QNN context caches, graph/backend hash verification, one active bucket session, and a systemd user service with a 4 GiB memory limit. Fresh acceptance measured a **3.594 GiB cgroup peak** with no restart or OOM.
+- **Deployment controls:** persistent QNN context caches, graph/backend hash verification, one resident bucket session by default, and a systemd user service with a 4 GiB memory limit. Fresh acceptance measured a **3.594 GiB cgroup peak** with no restart or OOM.
 
 ## Quickstart Guide
 
@@ -122,6 +122,7 @@ The unit reads `service.env`, uses four CPU threads and a single API worker, and
 | `LAYA_NPU_MANIFEST` | `/home/ubuntu/laya-service/npu/fidelity/manifest.json` |
 | `LAYA_NPU_CACHE_DIR` | `/home/ubuntu/laya-service/npu/fidelity/context_cache` |
 | `LAYA_NPU_CONTEXT_CACHE` | `1` |
+| `LAYA_NPU_RESIDENT_SESSIONS` | `1` |
 
 ## Architecture
 

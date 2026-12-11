@@ -2,6 +2,8 @@
 
 Build and calibrate on an x86 machine or WSL2 using Python 3.12 and [the tested build dependencies](../requirements-fidelity-build.txt). No ARM cross compiler is required for this ONNX export path. The general `requirements.txt` includes the target QNN plugin and is distinct from this build environment.
 
+After the Pi measures the Conv corrections, you can also compile its corrected graph into a QNN context on WSL2. The [host context guide](host-contexts.md) includes the target-side comparison and installation commands.
+
 From the repository root:
 
 ```bash
