@@ -1,0 +1,56 @@
+{
+  "deployed-pinned-v1": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 2259,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "selected-v1": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 5717,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "tiny-v1": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 2281,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "mixed-single-v3": {
+    "cgroup_peak_bytes": 2259812352,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "mixed-resident-v3": {
+    "cgroup_peak_bytes": 3543109632,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "mixed-shared-v3": {
+    "cgroup_peak_bytes": 2437885952,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "switch-single": {
+    "cgroup_peak_bytes": 3954999296,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "switch-four": {
+    "cgroup_peak_bytes": 2533027840,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "switch-shared": {
+    "cgroup_peak_bytes": 1019654144,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

@@ -170,6 +170,8 @@ All nine suites pass separately: **3,263 decisions in 1,593 requests**. The over
 
 The [short-input Pi measurements](reports/short-input-2026-12-12/) cover an experimental six-length graph set. Across 3,263 historical decisions it reproduced the deployed NPU outputs exactly. On the four performance cores, alternating between a 166-token alarm request and a two-question refund request gave **1.89×** and **2.08×** native CPU speedups, respectively. The report includes absolute times, longer requests and individual-answer differences from FP32.
 
+For workloads that switch lengths frequently, [shared QNN weights](docs/host-contexts.md#keep-several-input-lengths-in-one-binary) let the service load several graphs together. In the [four-length Pi test](reports/switch-2026-12-12/), all 20 timed requests reused resident sessions. Sharing reduced the benchmark memory peak from 3.30 GiB with four independent graphs to 2.27 GiB. Complete predictions ran at 1.68–2.18× the speed of the native CPU on those requests.
+
 To compare original CPU Laya and the strict NPU encoder on your Pi, run the [same-board latency benchmark](docs/pi-latency.md). It measures a complete prediction on identical requests and reports the CPU and NPU times for each case. Use the alternating request order to include the cost of switching input lengths.
 
 | Same 16 development cases / 80 decisions on the Pi | Mean case latency | Corrected 768 graph |
