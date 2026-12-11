@@ -32,3 +32,18 @@ class LatencyTests(unittest.TestCase):
         npu["records"]["single"]["tokens"]["ok"]["tokens"] = 9
         with self.assertRaisesRegex(ValueError, "inputs differ"):
             compare([sample], cpu, npu)
+
+    def test_single_question_at_one_percent_is_visible_in_a_passing_case(self):
+        questions = {key: {"type": "noul", "instructions": key} for key in ("one", "two")}
+        sample = {"id": "mixed", "state": "ready", "questions": questions}
+        answer = {"type": "noul", "noul": .2, "confidence": .8, "action": {"act_probability": 1}}
+        row = {"samples_ms": [100], "tokens": {key: {"tokens": 8} for key in questions},
+               "result": {"answers": {key: dict(answer) for key in questions}, "usage": {"input_tokens": 16}}}
+        cpu = {"records": {"mixed": row}, "model_files": {}, "runtime": {}}
+        npu = copy.deepcopy(cpu)
+        npu["records"]["mixed"]["samples_ms"] = [50]
+        npu["records"]["mixed"]["result"]["answers"]["one"]["noul"] = .21
+        result = compare([sample], cpu, npu)[0]
+        self.assertTrue(result["passes"])
+        self.assertFalse(result["passes_every_question_and_speed"])
+        self.assertEqual(result["questions_outside_one_percent"], ["one"])

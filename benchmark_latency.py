@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from benchmark_fidelity import (
-    ROOT, accelerator_stats, candidate_assets, decision_metrics, json_hash, load_agent,
+    ROOT, accelerator_stats, below_one_percent, candidate_assets, decision_metrics, json_hash, load_agent,
     model_fingerprint, percentile, runtime_info, sha256_file, summarize_decisions, token_metadata,
 )
 from benchmark_probes import expected_bucket_calls, validate_suite
@@ -123,9 +123,11 @@ def compare(cases, cpu, npu):
         ref, cand = [run["records"][case["id"]] for run in (cpu, npu)]
         if ref["tokens"] != cand["tokens"] or ref["result"]["usage"] != cand["result"]["usage"]:
             raise ValueError(f"CPU and NPU inputs differ for {case['id']}")
-        errors = [decision_metrics(q, ref["result"]["answers"][qid], cand["result"]["answers"][qid])
-                  for qid, q in case["questions"].items()]
-        fidelity = summarize_decisions(errors)
+        errors = {qid: decision_metrics(q, ref["result"]["answers"][qid], cand["result"]["answers"][qid])
+                  for qid, q in case["questions"].items()}
+        fidelity = summarize_decisions(list(errors.values()))
+        outside = [qid for qid, error in errors.items() if error["decision_mismatch"]
+                   or not below_one_percent(error["total_variation"])]
         cpu_ms, npu_ms = [statistics.median(row["samples_ms"]) for row in (ref, cand)]
         rows.append({"id": case["id"], "input_sha256": json_hash(case),
                      "question_tokens": [r["tokens"] for r in ref["tokens"].values()],
@@ -133,8 +135,10 @@ def compare(cases, cpu, npu):
                      "cpu_p90_ms": percentile(ref["samples_ms"], 0.9),
                      "npu_p90_ms": percentile(cand["samples_ms"], 0.9),
                      "speedup": cpu_ms / npu_ms, "fidelity": fidelity,
+                     "questions_outside_one_percent": outside,
+                     "passes_every_question_and_speed": cpu_ms / npu_ms >= 2 and not outside,
                      "passes": cpu_ms / npu_ms >= 2 and fidelity["decision_error_percent"] < 1
-                               and fidelity["total_variation"]["mean"] < 0.01})
+                               and below_one_percent(fidelity["total_variation"]["mean"])})
     return rows
 
 
@@ -149,6 +153,8 @@ def main():
     parser.add_argument("--pattern", choices=["steady", "alternating"], default="steady")
     parser.add_argument("--npu-first", action="store_true")
     parser.add_argument("--require-targets", action="store_true", help="Exit nonzero if any selected case misses its target")
+    parser.add_argument("--require-every-question", action="store_true",
+                        help="Require 2x per case and matching decisions with TV below 0.01 on every question")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists() or args.repeats < 1 or args.threads < 1:
@@ -171,13 +177,17 @@ def main():
                   "backend_order": order, "threads": args.threads, "interop_threads": 1, "repeats": args.repeats,
                   "harness_sha256": {name: sha256_file(ROOT / name) for name in
                                       ("benchmark_latency.py", "benchmark_fidelity.py", "benchmark_probes.py")},
-                  "summary": rows, "all_selected_pass": all(row["passes"] for row in rows), "measurements": runs}
+                  "summary": rows, "all_selected_pass": all(row["passes"] for row in rows),
+                  "all_questions_and_speed_pass": all(row["passes_every_question_and_speed"] for row in rows),
+                  "measurements": runs}
         staged = Path(tmp) / "comparison.json"
         staged.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         os.link(staged, args.output)
     for row in rows:
-        print(f"{row['id']}: {row['speedup']:.2f}x, mean TV {100*row['fidelity']['total_variation']['mean']:.3f}%")
-    return int(args.require_targets and not report["all_selected_pass"])
+        tv = row["fidelity"]["total_variation"]
+        print(f"{row['id']}: {row['speedup']:.3f}x, mean TV {100*tv['mean']:.3f}%, maximum TV {100*tv['max']:.3f}%")
+    return int((args.require_targets and not report["all_selected_pass"])
+               or (args.require_every_question and not report["all_questions_and_speed_pass"]))
 
 
 if __name__ == "__main__":

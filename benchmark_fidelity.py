@@ -138,6 +138,11 @@ def summarize_values(values):
     return {"count": len(values), "mean": statistics.mean(values), "p50": percentile(values, 0.5), "p95": percentile(values, 0.95), "max": max(values)} if values else None
 
 
+def below_one_percent(variation):
+    # Treat floating-point roundoff at the exact boundary conservatively.
+    return variation < 0.01 and not math.isclose(variation, 0.01, rel_tol=0.0, abs_tol=1e-12)
+
+
 def summarize_decisions(decisions):
     if not decisions:
         return {"decisions": 0}

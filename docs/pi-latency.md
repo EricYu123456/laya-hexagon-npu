@@ -24,6 +24,8 @@ The comparison verifies identical input tokens and marker positions, records out
 
 A fresh process can reuse OS file-cache pages. The first invocation can include a cached QNN session load. The per-call `session_loads` field shows when one occurred. Peak process RSS and the service's 4 GiB cgroup memory peak measure different things.
 
+Use `--require-every-question` when the 1% bound needs to hold for each individual answer. It requires the same decision and total variation strictly below 0.01 on each question, plus at least 2× speedup for each named request. The JSON identifies each question outside that bound and also records confidence and action-probability errors.
+
 For requests that alternate between lengths, set `LAYA_NPU_RESIDENT_SESSIONS=2` to retain two QNN sessions in memory. The default is one. When the next length would exceed the limit, the adapter releases the least recently used session before loading the new one. The disk context cache still applies on a new load. Check `session_creations`, `session_evictions`, and the service cgroup's memory peak with the actual graph sizes and request mix.
 
 The Pi has two CPU core types. Record their placement when comparing runs. On a Rubik Pi 3 where cores 4–7 are the four performance cores, prefix the entire benchmark command with `taskset -c 4-7` to give both workers that affinity. The JSON records the affinity for each backend. Compare absolute CPU and NPU times as well as their ratio when changing the request order.
