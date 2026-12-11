@@ -109,6 +109,20 @@ class QNNContextCacheTest(unittest.TestCase):
     def encoder(self, **kwargs):
         return QNNEncoder(TinyEncoder(), self.models, cache_dir=self.cache_dir, **kwargs)
 
+    def test_alternating_buckets_can_reuse_resident_sessions(self):
+        third = self.root / "third.onnx"
+        third.write_text(json.dumps({"bucket": 24}))
+        self.models[24] = third
+        encoder = self.encoder(resident_limit=2)
+        first = encoder._get_session(8)
+        second = encoder._get_session(16)
+        self.assertIs(encoder._get_session(8), first)
+        encoder._get_session(24)
+        self.assertIs(encoder._get_session(8), first)
+        self.assertIsNot(encoder._get_session(16), second)
+        self.assertEqual(encoder.stats["session_creations"], 4)
+        self.assertEqual(encoder.stats["session_evictions"], 2)
+
     def test_generation_is_atomic_and_evicted_bucket_loads_context(self):
         encoder = self.encoder()
         first = encoder._get_session(8)

@@ -5,6 +5,7 @@ are owned by the installed upstream Laya Agent. Only the encoder is replaced.
 """
 
 import copy
+from collections import OrderedDict
 import gc
 import hashlib
 import importlib.metadata
@@ -60,13 +61,13 @@ def _qnn_runtime():
 class QNNEncoder(torch.nn.Module):
     """Bucketed, batch-one HTP backbone retaining the original token embeddings.
 
-    Only one QNN session is retained, bounding HTP graph memory as input lengths
-    change. Unsupported lengths and provider failures are errors, never CPU fallback.
+    One session is retained by default. A larger resident limit reuses recently
+    accessed buckets across requests. Unsupported lengths and provider failures raise.
     """
 
     def __init__(self, encoder, bucket_paths, mask_penalty=-100.0, *, model_hashes=None,
                  cache_dir=None, cache_enabled=None, zero_pad_embeddings=False,
-                 correction_metadata=None):
+                 correction_metadata=None, resident_limit=1):
         super().__init__()
         self.config = encoder.config
         self.tok_embeddings = encoder.get_input_embeddings()
@@ -78,6 +79,10 @@ class QNNEncoder(torch.nn.Module):
         if not isinstance(zero_pad_embeddings, bool):
             raise ValueError("zero_pad_embeddings must be a boolean")
         self.zero_pad_embeddings = zero_pad_embeddings
+        if type(resident_limit) is not int or resident_limit < 1:
+            raise ValueError("resident_limit must be a positive integer")
+        self._resident_limit = resident_limit
+        self._resident_sessions = OrderedDict()
         self._session = None
         self._session_bucket = None
         self._lock = threading.RLock()
@@ -107,6 +112,7 @@ class QNNEncoder(torch.nn.Module):
             "cpu_fallbacks": 0,
             "session_creations": 0,
             "session_evictions": 0,
+            "resident_session_limit": resident_limit,
             "bucket_calls": {},
             "zero_pad_embeddings": self.zero_pad_embeddings,
             "context_cache_enabled": self.cache_enabled,
@@ -194,9 +200,15 @@ class QNNEncoder(torch.nn.Module):
     def _get_session(self, bucket):
         if self._session is not None and self._session_bucket == bucket:
             return self._session
-        if self._session is not None:
-            self._session = None
-            self._session_bucket = None
+        if bucket in self._resident_sessions:
+            self._resident_sessions.move_to_end(bucket)
+            self._session = self._resident_sessions[bucket]
+            self._session_bucket = bucket
+            return self._session
+        self._session = None
+        self._session_bucket = None
+        if len(self._resident_sessions) >= self._resident_limit:
+            self._resident_sessions.popitem(last=False)
             self.stats["session_evictions"] += 1
             gc.collect()
 
@@ -262,6 +274,7 @@ class QNNEncoder(torch.nn.Module):
                         "Check the cache directory permissions/free space, or set LAYA_NPU_CONTEXT_CACHE=0 "
                         "to compile without saving. CPU fallback remains disabled."
                     ) from exc
+        self._resident_sessions[bucket] = session
         self._session = session
         self._session_bucket = bucket
         self.stats["session_creations"] += 1
@@ -338,6 +351,7 @@ class NPUAgent:
         encoder = self._agent.model.encoder
         adapter = QNNEncoder(
             encoder, bucket_paths, metadata.get("mask_penalty", -100.0),
+            resident_limit=int(os.environ.get("LAYA_NPU_RESIDENT_SESSIONS", "1")),
             model_hashes={int(bucket): info["sha256"] for bucket, info in self._fidelity_metadata["models"].items()},
             zero_pad_embeddings=metadata.get("zero_pad_embeddings", False),
             correction_metadata=metadata.get("htp_conv_offset_correction"),
