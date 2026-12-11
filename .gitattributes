@@ -4,6 +4,7 @@
 reports/**/*.json text eol=lf
 reports/**/*.jsonl text eol=lf
 reports/**/*.txt text eol=lf
+reports/**/SHA256SUMS text eol=lf
 tests/*-probes.json text eol=lf
 # The historical CPU reference fingerprints this original CRLF file verbatim.
 tests/fidelity-probes.json -text

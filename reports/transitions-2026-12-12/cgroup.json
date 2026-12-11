@@ -1,0 +1,26 @@
+{
+  "idle-0": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 2254,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "idle-1": {
+    "cgroup_peak_bytes": 3322478592,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "idle-10": {
+    "cgroup_peak_bytes": 3728470016,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "transitions-six": {
+    "cgroup_peak_bytes": 2552602624,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

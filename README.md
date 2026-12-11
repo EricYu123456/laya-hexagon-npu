@@ -174,6 +174,8 @@ For workloads that switch lengths frequently, [shared QNN weights](docs/host-con
 
 In the [six-length test](reports/pinned-2026-12-12/), the four short graphs shared weights and two long graphs used independent binaries. All **35 timed requests** ran without a session reload. Agent startup took 23.32 seconds and the benchmark peaked at 2.13 GiB. Three of seven cases achieved at least 2× speedup with matching decisions and less than 1% total variation on every answer. See the [setup and trade-offs](docs/host-contexts.md#pin-long-graphs-without-compiling-them-again).
 
+The [full transition matrix](reports/transitions-2026-12-12/) covers all 36 ordered pairs of those lengths. Selecting a resident graph took a median **0.0071 ms** over 90 changes, with zero reloads. After ten-second pauses, the three short requests ran at **1.48–2.09×** native CPU speed. The report separates session selection, encoder execution and total prediction time.
+
 To compare original CPU Laya and the strict NPU encoder on your Pi, run the [same-board latency benchmark](docs/pi-latency.md). It measures a complete prediction on identical requests and reports the CPU and NPU times for each case. Use the alternating request order to include the cost of switching input lengths.
 
 | Same 16 development cases / 80 decisions on the Pi | Mean case latency | Corrected 768 graph |
