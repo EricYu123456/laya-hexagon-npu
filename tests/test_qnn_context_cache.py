@@ -13,6 +13,7 @@ import torch
 
 from laya_npu import QNNEncoder
 from npu.fidelity_runtime import qnn_backend_fingerprint
+from npu.shared_context import binary, load_verified, wrapper
 
 
 class TinyEncoder(torch.nn.Module):
@@ -108,6 +109,71 @@ class QNNContextCacheTest(unittest.TestCase):
 
     def encoder(self, **kwargs):
         return QNNEncoder(TinyEncoder(), self.models, cache_dir=self.cache_dir, **kwargs)
+
+    def shared_bundle(self):
+        from npu.compile_host_context import TARGET
+        from npu.fidelity_runtime import qnn_backend_identity, sha256_file
+
+        folder = self.root / "group"
+        folder.mkdir()
+        for width, model in self.models.items():
+            (folder / wrapper(width)).write_bytes(model.read_bytes())
+        (folder / binary(self.models)).write_bytes(b"shared")
+        graphs = {str(k): sha256_file(v) for k, v in self.models.items()}
+        files = {p.name: sha256_file(p) for p in folder.iterdir()}
+        build = {"format": 1, "target": TARGET, "graph_sha256": graphs, "files": files,
+                 "onnxruntime": self.ort.__version__, "onnxruntime_qnn": self.qnn.__version__}
+        (folder / "build.json").write_text(json.dumps(build))
+        backend = qnn_backend_fingerprint(self.ort.__version__, self.qnn.__version__, self.backend)
+        probes = {str(k): {str(n): "a" * 64 for n in (1, k * 2 // 3, k)} for k in self.models}
+        record = {"build_sha256": sha256_file(folder / "build.json"), "backend": qnn_backend_identity(backend),
+                  "graph_sha256": graphs, "probes": probes}
+        (folder / "verification.json").write_text(json.dumps(record))
+        return folder
+
+    def test_shared_group_is_pinned_while_other_buckets_evict_each_other(self):
+        folder = self.shared_bundle()
+        for width in (24, 32):
+            model = self.root / f"source_{width}.onnx"
+            model.write_text(json.dumps({"bucket": width}))
+            self.models[width] = model
+        with self.assertRaisesRegex(ValueError, "at least 3"):
+            load_verified(self.encoder(resident_limit=2), str(folder))
+        encoder = self.encoder(resident_limit=3)
+        records = load_verified(encoder, str(folder))
+        self.assertEqual(records[0]["buckets"], [8, 16])
+        self.assertEqual(len(self.ort.calls), 2)
+        for _, options in self.ort.calls:
+            self.assertEqual(options.config["ep.share_ep_contexts"], "1")
+            self.assertEqual(options.config["session.disable_cpu_ep_fallback"], "1")
+        eight = encoder._get_session(8)
+        sixteen = encoder._get_session(16)
+        for width in (24, 32, 24):
+            encoder._get_session(width)
+            self.assertIs(encoder._get_session(8), eight)
+            self.assertIs(encoder._get_session(16), sixteen)
+        self.assertEqual(encoder.stats["session_evictions"], 2)
+        self.assertEqual(encoder.stats["session_creations"], 5)
+        self.assertGreater(encoder.stats["session_load_ns"], 0)
+        self.assertNotIn("ep.share_ep_contexts", self.ort.calls[-1][1].config)
+
+    def test_shared_context_rejects_corruption_before_loading(self):
+        folder = self.shared_bundle()
+        for path in (folder / binary(self.models), folder / wrapper(8), self.models[8]):
+            with self.subTest(name=path.name):
+                original = path.read_bytes()
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    load_verified(self.encoder(resident_limit=2), str(folder))
+                self.assertFalse(self.ort.calls)
+                path.write_bytes(original)
+        receipt = folder / "verification.json"
+        evidence = json.loads(receipt.read_text())
+        evidence["probes"]["8"].pop("1")
+        receipt.write_text(json.dumps(evidence))
+        with self.assertRaisesRegex(ValueError, "encoder probe evidence"):
+            load_verified(self.encoder(resident_limit=2), str(folder))
+        self.assertFalse(self.ort.calls)
 
     def test_alternating_buckets_can_reuse_resident_sessions(self):
         third = self.root / "third.onnx"

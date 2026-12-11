@@ -52,3 +52,40 @@ python -m npu.compile_host_context verify-install \
 The verifier checks the graph, checkpoint, runtime, and binary hashes. It runs the same padded and full-length inputs through the native and host-built contexts under strict HTP execution. All encoder output bytes must match for the selected probes. Only then does it publish the entry to the separate installation cache. An existing entry with different content causes an error.
 
 Set `LAYA_NPU_CACHE_DIR` to the verified cache to use the result with normal inference. Prepare the other buckets in the manifest before timing their first requests. Use the [Pi latency benchmark](pi-latency.md) and [whole-model fidelity suites](one-percent-qualification.md) to test actual decisions and end-to-end speed. Binary equivalence on three encoder probes covers those specific inputs.
+
+## Keep several input lengths in one binary
+
+For frequent length changes, QNN can compile several graphs together and store their common weights once. The following example assumes a deployment manifest with 64, 192, 256, 384, 768 and 1024 token capacities. Run the build in the host environment above, using the four corrected models from that manifest.
+
+```bash
+python -m npu.shared_context build --output-dir .work/short-group --graphs \
+  .work/64/corrected/backbone_64_a16w8.onnx \
+  .work/192/corrected/backbone_192_a16w8.onnx \
+  .work/256/corrected/backbone_256_a16w8.onnx \
+  .work/384/corrected/backbone_384_a16w8.onnx
+```
+
+Copy the whole output directory to the Pi. Keep the small ONNX wrappers, binary and build receipt together. From the activated Pi environment, point the verifier at a cache populated by `npu/compile_contexts.py` for the same models.
+
+```bash
+source npu/env.sh
+export LAYA_NPU_MANIFEST="$PWD/.work/candidate.json"
+export LAYA_NPU_CACHE_DIR="$PWD/.work/native-cache"
+python -m npu.shared_context verify \
+  --manifest "$LAYA_NPU_MANIFEST" --model-dir models/multilingual \
+  --native-cache "$LAYA_NPU_CACHE_DIR" --bundle .work/short-group
+```
+
+The verifier starts a fresh process for the independent contexts and compares the raw encoder outputs on three lengths per graph. A successful comparison creates `verification.json` in the group directory. If a native entry is missing, the reference process will compile it. Budget extra time and memory for that step.
+
+```bash
+export LAYA_NPU_SHARED_CONTEXT="$PWD/.work/short-group"
+export LAYA_NPU_RESIDENT_SESSIONS=5
+export LAYA_NPU_MAPPED_CHECKPOINT=1
+python benchmark_latency.py --pattern alternating --repeats 5 \
+  --plan reports/evaluation-plans/pi-latency-switch.json --output .work/switch.json
+```
+
+The four shared sessions load together at agent startup and stay resident for the life of the agent. The fifth slot handles 768 and 1024 through the normal disk cache. To pin multiple disjoint groups, separate their directory paths with `:` on Linux. Allow one slot per shared graph plus at least one more if any graphs remain independent. Startup checks the deployment graph hashes, wrapper and binary hashes, verification receipt, HTP backend and runtime versions. Restart the process after a partial group load because QNN tracks the remaining graphs by name across sessions.
+
+The optional mapped checkpoint loader builds the model structure on PyTorch's metadata-only device and runs the pinned Laya compatibility checks. It keeps the original embedding table mapped from the checkpoint, converts only the token rows used by each request to FP32, and runs the decision layers in FP32. This saves memory for resident sessions. Measure both startup and steady-state memory with the actual checkpoint and context group.

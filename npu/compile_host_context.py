@@ -74,9 +74,13 @@ def build(graph, output, optimization):
     return report
 
 
+def probe_lengths(bucket):
+    return sorted({1, max(1, bucket * 2 // 3), bucket})
+
+
 def probe_inputs(bucket, hidden, radius, penalty):
     # Integer draws and power-of-two scaling give identical float inputs on ARM and x86.
-    for length in sorted({1, max(1, bucket * 2 // 3), bucket}):
+    for length in probe_lengths(bucket):
         rng = np.random.Generator(np.random.PCG64(371 + length))
         embeds = rng.integers(-256, 257, size=(1, bucket, hidden), dtype=np.int16).astype(np.float32) / 1024
         embeds[:, length:] = 0

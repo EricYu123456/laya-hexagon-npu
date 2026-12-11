@@ -11,6 +11,9 @@ from pathlib import Path
 import numpy as np
 
 
+LAYA_COMMON_SHA256 = "f231d42fcec84da203222fcaa89c083b22776e00341e66e118183d754e1dcabf"
+
+
 def boolean_setting(name, default):
     value = os.environ.get(name, "1" if default else "0").strip().lower()
     if value not in {"0", "1", "false", "true", "no", "yes", "off", "on"}:

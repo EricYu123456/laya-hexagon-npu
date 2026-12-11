@@ -88,6 +88,8 @@ def worker(args, cases, backend, output):
                     or after["npu_calls"] - before["npu_calls"] != len(questions) or after["cpu_fallbacks"]):
                 raise ValueError(f"Strict encoder execution not verified for {case['id']}")
             item.update(bucket_calls=bucket_counts, session_loads=after["session_creations"] - before["session_creations"])
+            if "session_load_ns" in after:
+                item["session_load_ms"] = (after["session_load_ns"] - before["session_load_ns"]) / 1e6
         if not warmup:
             row["samples_ms"].append(elapsed_ms)
         order.append(item)

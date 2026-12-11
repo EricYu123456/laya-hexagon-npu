@@ -4,10 +4,7 @@ from pathlib import Path
 
 import torch
 
-from npu.fidelity_runtime import sha256_file
-
-
-LAYA_COMMON_SHA256 = "f231d42fcec84da203222fcaa89c083b22776e00341e66e118183d754e1dcabf"
+from npu.fidelity_runtime import LAYA_COMMON_SHA256, sha256_file
 
 
 def install_selected_head(model):

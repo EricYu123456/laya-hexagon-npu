@@ -207,6 +207,11 @@ def prepare(args):
     require(common_model["model.safetensors"]["sha256"] == manifest["checkpoint_sha256"], "Candidate uses another checkpoint")
     heldout = read_json(ROOT / "reports/evaluation-plans/typed-decisions-heldout.json")
     selected_head = boolean_setting("LAYA_NPU_SELECTED_HEAD", False)
+    mapped_checkpoint = boolean_setting("LAYA_NPU_MAPPED_CHECKPOINT", False)
+    groups = []
+    if os.environ.get("LAYA_NPU_SHARED_CONTEXT"):
+        from npu.shared_context import group_record
+        groups = [group_record(Path(item)) for item in os.environ["LAYA_NPU_SHARED_CONTEXT"].split(os.pathsep)]
     resident_limit = int(os.environ.get("LAYA_NPU_RESIDENT_SESSIONS", "1"))
     require(resident_limit >= 1, "Resident session limit must be positive")
     plan = {"kind": "laya_historical_one_percent_qualification", "format_version": 1,
@@ -218,8 +223,10 @@ def prepare(args):
             "checkpoint_sha256": manifest["checkpoint_sha256"], "model_files": common_model, "upstream_laya": common_identity,
             "source_typed_reference_sha256": sha256_file(original_path), "source_typed_dataset_sha256": PARQUET_SHA256,
             "historical_inventory_sha256": INVENTORY_SHA256,
-            "selected_head": selected_head, "resident_session_limit": resident_limit,
-            "harness_sha256": {p: sha256_file(ROOT / p) for p in qualification_sources(selected_head)}, "suites": entries,
+            "selected_head": selected_head, "resident_session_limit": resident_limit, "mapped_checkpoint": mapped_checkpoint,
+            "shared_contexts": groups,
+            "harness_sha256": {p: sha256_file(ROOT / p) for p in qualification_sources(selected_head, mapped_checkpoint, groups)},
+            "suites": entries,
             "subsets": {"typed-historical-heldout": {"suite": "typed-decisions-full", "indices": heldout["selection"]},
                         "typed-development": {"suite": "typed-decisions-full", "indices": list(range(1, 400, 25))},
                         "legacy-accuracy-probes": {"suite": "legacy", "indices": list(range(4))},
@@ -234,6 +241,8 @@ def validate_plan(directory):
     require(plan.get("kind") == "laya_historical_one_percent_qualification" and plan.get("format_version") == 1, "Unsupported plan")
     require(plan.get("criteria") == THRESHOLDS, "Cannot relax 1% thresholds")
     require(type(plan.get("selected_head", False)) is bool, "Invalid selected-head setting")
+    require(type(plan.get("mapped_checkpoint", False)) is bool, "Invalid checkpoint loader setting")
+    require(isinstance(plan.get("shared_contexts", []), list), "Invalid shared contexts")
     limit = plan.get("resident_session_limit", 1)
     require(type(limit) is int and limit >= 1, "Invalid resident session limit")
     require(plan.get("historical_inventory_sha256") == INVENTORY_SHA256, "Qualification inventory differs")
@@ -274,14 +283,25 @@ def frozen_manifest(plan, directory):
     return manifest
 
 
-def qualification_sources(selected_head):
-    return (*HARNESS, "npu/selected_head.py") if selected_head else HARNESS
+def qualification_sources(selected_head, mapped_checkpoint, groups):
+    sources = list(HARNESS)
+    if selected_head:
+        sources.append("npu/selected_head.py")
+    if mapped_checkpoint:
+        sources.append("npu/mapped_checkpoint.py")
+    if groups:
+        sources.extend(["npu/shared_context.py", "npu/compile_host_context.py"])
+    return sources
 
 
 def validate_live_assets(plan):
     require(sha256_file(plan["manifest_path"]) == plan["manifest_sha256"], "Frozen candidate manifest changed")
     require({k: sha256_file(p) for k, p in plan["graph_paths"].items()} == plan["graph_sha256_by_bucket"], "Frozen candidate graph changed")
-    sources = qualification_sources(plan.get("selected_head", False))
+    groups = plan.get("shared_contexts", [])
+    if groups:
+        from npu.shared_context import group_record
+        require([group_record(Path(item["directory"])) for item in groups] == groups, "Shared context receipts changed")
+    sources = qualification_sources(plan.get("selected_head", False), plan.get("mapped_checkpoint", False), groups)
     require({p: sha256_file(ROOT / p) for p in sources} == plan["harness_sha256"], "Frozen inference/audit code changed")
 
 
@@ -306,6 +326,8 @@ def audit_suite(entry, plan, directory):
             and assets.get("manifest", {}).get("model_sha256") == graphs, "Manifest binding differs")
     require(assets["manifest"] == frozen_manifest(plan, directory), "Candidate embedded manifest differs from frozen evidence")
     require(assets.get("selected_head", False) is plan.get("selected_head", False), "Selected-head setting differs")
+    require(assets.get("mapped_checkpoint", False) is plan.get("mapped_checkpoint", False), "Checkpoint loader differs")
+    require(assets.get("shared_contexts", []) == plan.get("shared_contexts", []), "Shared context evidence differs")
     buckets = sorted(int(k) for k in graphs)
     require(assets.get("supported_buckets") == buckets, "Supported buckets differ")
     require([p["id"] for p in suite] == [r["id"] for r in candidate["records"]], "Candidate complete coverage/order differs")
@@ -397,6 +419,8 @@ def run(args):
     env = os.environ.copy()
     env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1",
                LAYA_NPU_SELECTED_HEAD="1" if plan.get("selected_head") else "0",
+               LAYA_NPU_MAPPED_CHECKPOINT="1" if plan.get("mapped_checkpoint") else "0",
+               LAYA_NPU_SHARED_CONTEXT=os.pathsep.join(item["directory"] for item in plan.get("shared_contexts", [])),
                LAYA_NPU_RESIDENT_SESSIONS=str(plan.get("resident_session_limit", 1)))
     for entry in plan["suites"]:
         dest = directory / entry["candidate"]

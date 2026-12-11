@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Optional, Union
@@ -83,6 +84,7 @@ class QNNEncoder(torch.nn.Module):
             raise ValueError("resident_limit must be a positive integer")
         self._resident_limit = resident_limit
         self._resident_sessions = OrderedDict()
+        self._shared_sessions = {}
         self._session = None
         self._session_bucket = None
         self._lock = threading.RLock()
@@ -108,6 +110,7 @@ class QNNEncoder(torch.nn.Module):
             "npu_calls": 0,
             "cpu_fallbacks": 0,
             "session_creations": 0,
+            "session_load_ns": 0,
             "session_evictions": 0,
             "resident_session_limit": resident_limit,
             "bucket_calls": {},
@@ -197,18 +200,28 @@ class QNNEncoder(torch.nn.Module):
     def _get_session(self, bucket):
         if self._session is not None and self._session_bucket == bucket:
             return self._session
+        if bucket in self._shared_sessions:
+            return self._shared_sessions[bucket]
         if bucket in self._resident_sessions:
             self._resident_sessions.move_to_end(bucket)
             self._session = self._resident_sessions[bucket]
             self._session_bucket = bucket
             return self._session
+        started = time.perf_counter_ns()
         self._session = None
         self._session_bucket = None
-        if len(self._resident_sessions) >= self._resident_limit:
+        if len(self._resident_sessions) + len(self._shared_sessions) >= self._resident_limit:
             self._resident_sessions.popitem(last=False)
             self.stats["session_evictions"] += 1
             gc.collect()
+        session = self._create_session(bucket)
+        self._resident_sessions[bucket] = session
+        self._session = session
+        self._session_bucket = bucket
+        self.stats["session_load_ns"] += time.perf_counter_ns() - started
+        return session
 
+    def _create_session(self, bucket, *, shared_path=None):
         ort, qnn = _qnn_runtime()
         provider_options = {
             "backend_path": qnn.get_qnn_htp_path(),
@@ -233,14 +246,20 @@ class QNNEncoder(torch.nn.Module):
             options = self._session_options(ort, devices, provider_options)
             session = self._new_session(ort, self.bucket_paths[bucket], options, bucket)
         else:
-            cache_path = self._context_cache_path(bucket, ort, qnn, provider_options)
+            cache_path = shared_path or self._context_cache_path(bucket, ort, qnn, provider_options)
             self.stats["context_cache_paths"][str(bucket)] = str(cache_path)
+            if shared_path is not None and not cache_path.is_file():
+                raise FileNotFoundError(cache_path)
             if cache_path.is_file():
                 try:
                     options = self._session_options(ort, devices, provider_options, cached_path=cache_path)
+                    if shared_path is not None:
+                        options.add_session_config_entry("ep.share_ep_contexts", "1")
                     session = self._new_session(ort, cache_path, options, bucket)
                 except Exception as exc:
                     self.stats["context_cache_errors"] += 1
+                    if shared_path is not None:
+                        raise RuntimeError(f"Failed to load shared QNN context {shared_path}") from exc
                     raise RuntimeError(
                         f"QNN context cache could not be loaded: {cache_path}. "
                         "Remove this exact cache file to rebuild it, or set LAYA_NPU_CONTEXT_CACHE=0 "
@@ -271,9 +290,6 @@ class QNNEncoder(torch.nn.Module):
                         "Check the cache directory permissions/free space, or set LAYA_NPU_CONTEXT_CACHE=0 "
                         "to compile without saving. CPU fallback remains disabled."
                     ) from exc
-        self._resident_sessions[bucket] = session
-        self._session = session
-        self._session_bucket = bucket
         self.stats["session_creations"] += 1
         return session
 
@@ -343,9 +359,13 @@ class NPUAgent:
         )
         self._lock = threading.RLock()
 
-        from laya import load as load_upstream
-
-        self._agent = load_upstream(str(model_id_or_path), device="cpu")
+        if boolean_setting("LAYA_NPU_MAPPED_CHECKPOINT", False):
+            from npu.mapped_checkpoint import load_for_htp
+            self._agent = load_for_htp(model_id_or_path)
+            self._fidelity_metadata["mapped_checkpoint"] = True
+        else:
+            from laya import load as load_upstream
+            self._agent = load_upstream(str(model_id_or_path), device="cpu")
         encoder = self._agent.model.encoder
         adapter = QNNEncoder(
             encoder, bucket_paths, metadata.get("mask_penalty", -100.0),
@@ -368,6 +388,10 @@ class NPUAgent:
         # weight validation; retain only its embedding module after replacement.
         del encoder
         gc.collect()
+        shared = os.environ.get("LAYA_NPU_SHARED_CONTEXT")
+        if shared:
+            from npu.shared_context import load_verified
+            self._fidelity_metadata["shared_contexts"] = load_verified(adapter, shared)
 
     def __getattr__(self, name):
         return getattr(self._agent, name)

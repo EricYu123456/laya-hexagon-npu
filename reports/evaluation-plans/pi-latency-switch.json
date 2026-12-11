@@ -1,0 +1,23 @@
+[
+  {
+    "id": "alarm",
+    "file": "../qualification-2026-10-03/massive-zh-TW-suite.json",
+    "index": 0
+  },
+  {
+    "id": "refund",
+    "file": "../../example.json"
+  },
+  {
+    "id": "card-route",
+    "file": "../qualification-2026-10-03/banking77-card8-suite.json",
+    "index": 48,
+    "questions": ["route"]
+  },
+  {
+    "id": "typed-action",
+    "file": "../qualification-2026-10-03/typed-decisions-full-suite.json",
+    "index": 100,
+    "questions": ["action"]
+  }
+]

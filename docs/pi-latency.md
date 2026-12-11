@@ -16,6 +16,8 @@ Each command launches two fresh processes, one after the other. The CPU worker l
 
 For four small single-question requests, add `--plan reports/evaluation-plans/pi-latency-short.json`. These English and Traditional Chinese fixtures cover boolean decisions, a two-option choice, and a one-option choice. The report gives the actual tokenizer lengths.
 
+For a repeated 192 → 64 → 256 → 384 cycle with the six-length model set, use `--pattern alternating --plan reports/evaluation-plans/pi-latency-switch.json`. Compare identical cases with one session, four resident sessions and a [shared context](host-contexts.md#keep-several-input-lengths-in-one-binary). Each prediction reports `session_load_ms`, including any eviction and load time inside the request. Startup loads for shared graphs are included in the NPU worker's `load_seconds`. The `shared_session_load_ns` counters record each wrapper's startup cost in nanoseconds.
+
 The [default plan](../reports/evaluation-plans/pi-latency.json) names exact inputs from the archived suites and the service example. It includes a 1,024-token single question and three five-question CLI requests. Use `--cases alarm refund` to select specific inputs. Edit a copy of the plan to test a different request mix. Paths in the plan are relative to its directory.
 
 * **Steady** warms each case once, then measures it five times consecutively.
