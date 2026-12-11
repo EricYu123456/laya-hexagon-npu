@@ -1,5 +1,6 @@
 """Compile and qualify a group of fixed-length QNN graphs sharing one weight file."""
 import argparse
+import gc
 import importlib.metadata
 import json
 import multiprocessing
@@ -11,7 +12,7 @@ import threading
 import time
 import weakref
 
-from npu.compile_host_context import TARGET, output_hashes, probe_lengths, publish_verified
+from npu.compile_host_context import TARGET, output_hashes, probe_lengths, publish_verified, read_bound_context
 from npu.fidelity_runtime import artifact_metadata, load_bucket_manifest, qnn_backend_identity, sha256_file
 
 
@@ -114,20 +115,67 @@ def build(graphs, output):
     return record
 
 
-def _reference(manifest, model_dir, native_cache, buckets, target):
-    """Compute native probe results in a fresh process with sharing disabled."""
+def _reference_paths(values, buckets):
+    result = {}
+    for value in values:
+        key, sep, path = value.partition("=")
+        if not sep or not key.isdecimal() or not path or int(key) not in buckets:
+            raise ValueError("Expected --host-reference BUCKET=DIRECTORY for a member of the group")
+        if int(key) in result:
+            raise ValueError(f"Duplicate reference for bucket {key}")
+        result[int(key)] = Path(path).resolve()
+    return result
+
+
+def _host_probes(encoder, bucket, directory, graph_digest):
+    """Run a standalone embedded context without installing it into the native cache."""
+    from laya_npu import _package_version, _qnn_runtime
+    import onnx
+
+    ort, qnn = _qnn_runtime()
+    build_digest = sha256_file(directory / "build.json")
+    path, report = read_bound_context(directory, graph_digest, _package_version(ort, "onnxruntime"),
+                                      _package_version(qnn, "onnxruntime-qnn"))
+    if path.is_symlink():
+        raise ValueError("Standalone reference must be a regular embedded QNN context")
+    model = onnx.load(path, load_external_data=False)
+    _embedded_attributes(model)
+    del model
+    session = encoder._create_session(bucket, shared_path=path, share_weights=False)
+    values = output_hashes(session, bucket, encoder)
+    if sha256_file(path) != report["context_sha256"] or sha256_file(directory / "build.json") != build_digest:
+        raise ValueError("Host reference changed during verification")
+    return values, {"build_sha256": build_digest, "context_sha256": report["context_sha256"]}
+
+
+def _reference(manifest, model_dir, native_cache, buckets, target, host_paths):
+    """Compute independent probe results in a fresh process with sharing disabled."""
     from laya_npu import QNNEncoder
     from npu.compile_contexts import _config_only_encoder
 
     paths, metadata = load_bucket_manifest(manifest)
     assets = artifact_metadata(manifest, metadata, paths, model_dir / "model.safetensors")
     hashes = {int(k): v["sha256"] for k, v in assets["models"].items()}
-    encoder = QNNEncoder(_config_only_encoder(model_dir), paths, metadata.get("mask_penalty", -100),
-                         cache_enabled=True, cache_dir=native_cache, model_hashes=hashes,
-                         correction_metadata=metadata.get("htp_conv_offset_correction"))
-    expected = {str(b): output_hashes(encoder._get_session(b), b, encoder) for b in buckets}
-    data = {"probes": expected, "backend": qnn_backend_identity(encoder.stats["backend_fingerprint"]),
+    expected, host_records, backend = {}, {}, None
+    for bucket in buckets:
+        encoder = QNNEncoder(_config_only_encoder(model_dir), paths, metadata.get("mask_penalty", -100),
+                             cache_enabled=True, cache_dir=native_cache, model_hashes=hashes,
+                             correction_metadata=metadata.get("htp_conv_offset_correction"))
+        key = str(bucket)
+        if bucket in host_paths:
+            expected[key], host_records[key] = _host_probes(encoder, bucket, host_paths[bucket], hashes[bucket])
+        else:
+            expected[key] = output_hashes(encoder._get_session(bucket), bucket, encoder)
+        identity = qnn_backend_identity(encoder.stats["backend_fingerprint"])
+        if backend is not None and identity != backend:
+            raise ValueError("Reference probes used different HTP backends")
+        backend = identity
+        del encoder
+        gc.collect()
+    data = {"probes": expected, "backend": backend,
             "graph_sha256": {str(b): hashes[b] for b in buckets}}
+    if host_records:
+        data["host_references"] = host_records
     target.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -174,7 +222,7 @@ def _open_group(adapter, directory, report):
     return backend
 
 
-def verify(directory, manifest, model_dir, native_cache):
+def verify(directory, manifest, model_dir, native_cache, *, host_references=()):
     from laya_npu import QNNEncoder
     from npu.compile_contexts import _config_only_encoder
 
@@ -185,14 +233,17 @@ def verify(directory, manifest, model_dir, native_cache):
     digest = sha256_file(directory / "build.json")
     report = read_build(directory, hashes)
     buckets = sorted(map(int, report["graph_sha256"]))
+    host_paths = _reference_paths(host_references, buckets)
+    if host_paths and report.get("kind") == "split":
+        raise ValueError("Split contexts must be compared against their native cache entries")
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         receipt = Path(tmp) / "verification.json"
         worker = multiprocessing.get_context("spawn").Process(
-            target=_reference, args=(manifest, model_dir, native_cache, buckets, receipt))
+            target=_reference, args=(manifest, model_dir, native_cache, buckets, receipt, host_paths))
         worker.start()
         worker.join()
         if worker.exitcode:
-            raise RuntimeError(f"Native context reference worker exited with code {worker.exitcode}")
+            raise RuntimeError(f"Independent context reference worker exited with code {worker.exitcode}")
         reference = json.loads(receipt.read_text(encoding="utf-8"))
         adapter = QNNEncoder(_config_only_encoder(model_dir), paths, metadata.get("mask_penalty", -100),
                              cache_enabled=True, model_hashes=hashes, resident_limit=len(paths),
@@ -217,16 +268,22 @@ def group_record(directory):
             "verification_sha256": sha256_file(receipt), "buckets": sorted(map(int, verified["graph_sha256"]))}
 
 
+def _embedded_attributes(model):
+    node, = model.graph.node
+    attrs = {a.name: a for a in node.attribute}
+    if (node.op_type != "EPContext" or not {"source", "embed_mode", "ep_cache_context"} <= attrs.keys()
+            or attrs["source"].s.lower() not in (b"qnn", b"qnnexecutionprovider")
+            or attrs["embed_mode"].i != 1 or not attrs["ep_cache_context"].s):
+        raise ValueError("Expected an embedded QNN EPContext model")
+    return attrs
+
+
 def _split_embedded(context, stage, bucket):
     """Move the embedded bytes to a sibling file without recompiling the graph."""
     import onnx
 
     model = onnx.load(context, load_external_data=False)
-    node, = model.graph.node
-    attrs = {a.name: a for a in node.attribute}
-    if (node.op_type != "EPContext" or attrs["source"].s.lower() not in (b"qnn", b"qnnexecutionprovider")
-            or attrs["embed_mode"].i != 1 or not attrs["ep_cache_context"].s):
-        raise ValueError("Expected an embedded QNN EPContext model")
+    attrs = _embedded_attributes(model)
     name = binary([bucket])
     (stage / name).write_bytes(attrs["ep_cache_context"].s)
     attrs["ep_cache_context"].s = name.encode()
@@ -310,6 +367,8 @@ def main():
     pi.add_argument("--native-cache", type=Path, required=True)
     check = commands.add_parser("verify", parents=[pi])
     check.add_argument("--bundle", type=Path, required=True)
+    check.add_argument("--host-reference", action="append", default=[], metavar="BUCKET=DIRECTORY",
+                       help="Use an independently compiled host context on the Pi for this graph's comparison")
     split = commands.add_parser("split", parents=[pi])
     split.add_argument("--bucket", type=int, required=True)
     split.add_argument("--output-dir", type=Path, required=True)
@@ -319,7 +378,8 @@ def main():
     elif args.command == "split":
         result = split_native(args.manifest, args.model_dir, args.native_cache, args.bucket, args.output_dir)
     else:
-        result = verify(args.bundle, args.manifest, args.model_dir, args.native_cache)
+        result = verify(args.bundle, args.manifest, args.model_dir, args.native_cache,
+                        host_references=args.host_reference)
     print(json.dumps(result, indent=2), flush=True)
 
 

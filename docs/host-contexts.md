@@ -109,3 +109,15 @@ export LAYA_NPU_SELECTED_HEAD=1
 ```
 
 This configuration pays the loading cost at startup. Check `session_creations`, `session_evictions` and per-request `session_loads` in the latency report. With all six graphs pinned, expect six creations, zero evictions and zero loads during requests. The selected head is an independent opt-in optimization. Re-run whole-model comparisons when enabling it.
+
+## Compare a shared graph to a standalone host build
+
+The largest graph can be expensive to compile on the Pi. If a native cache entry is unavailable, compile that graph independently with `npu.compile_host_context build` on x86 in addition to building the shared group. Copy both bundles to the board. For example, to compare a shared 768/1024 group to a native 768 reference and an independently compiled host 1024 reference, run this on the Pi.
+
+```bash
+python -m npu.shared_context verify --bundle .work/long-group \
+  --manifest "$LAYA_NPU_MANIFEST" --model-dir models/multilingual \
+  --native-cache "$LAYA_NPU_CACHE_DIR" --host-reference 1024=.work/standalone-1024
+```
+
+The optional flag can be repeated for distinct members. Both builds run on the actual Pi HTP in separate processes. The comparison checks that weight sharing preserves the sampled encoder outputs. For each supplied host reference, `verification.json` records the standalone build and context hashes under `host_references`. Those entries establish agreement between two host builds. A native compiler comparison still requires omitting the flag for that length. The standalone host files stay separate from the native disk cache. The `split` command always uses a native reference.

@@ -7,13 +7,13 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import torch
 
 from laya_npu import QNNEncoder
 from npu.fidelity_runtime import qnn_backend_fingerprint
-from npu.shared_context import _split_embedded, binary, load_verified, wrapper
+from npu.shared_context import _host_probes, _reference_paths, _split_embedded, binary, load_verified, wrapper
 
 
 class TinyEncoder(torch.nn.Module):
@@ -174,6 +174,45 @@ class QNNContextCacheTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "encoder probe evidence"):
             load_verified(self.encoder(resident_limit=2), str(folder))
         self.assertFalse(self.ort.calls)
+
+    def test_reference_options_select_only_unique_group_members(self):
+        self.assertEqual(_reference_paths(["8=a=b"], [8, 16]), {8: Path("a=b").resolve()})
+        for args in (["8="], ["8"], ["24=a"], ["8=a", "08=b"]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                _reference_paths(args, [8, 16])
+
+    def test_host_reference_is_embedded_verified_and_not_installed(self):
+        import onnx
+        from onnx import helper
+        from npu.compile_host_context import TARGET
+        from npu.fidelity_runtime import sha256_file
+
+        directory = self.root / "independent"
+        directory.mkdir()
+        context = directory / "context.onnx"
+        report = directory / "build.json"
+        encoder = Mock()
+        for embed in (0, 1):
+            node = helper.make_node("EPContext", ["x"], ["y"], domain="com.microsoft", source="QNN",
+                                    embed_mode=embed, ep_cache_context=b"payload")
+            onnx.save(helper.make_model(helper.make_graph([node], "ref", [], [])), context)
+            report.write_text(json.dumps({"format": 1, "target": TARGET, "graph_sha256": "a" * 64,
+                                          "context_sha256": sha256_file(context), "onnxruntime": self.ort.__version__,
+                                          "onnxruntime_qnn": self.qnn.__version__}))
+            if not embed:
+                with self.assertRaisesRegex(ValueError, "embedded"):
+                    _host_probes(encoder, 8, directory, "a" * 64)
+                encoder._create_session.assert_not_called()
+        with patch("npu.shared_context.output_hashes", return_value={"1": "hash"}):
+            values, receipt = _host_probes(encoder, 8, directory, "a" * 64)
+        encoder._create_session.assert_called_once_with(8, shared_path=context, share_weights=False)
+        self.assertEqual(values, {"1": "hash"})
+        self.assertEqual(receipt, {"context_sha256": sha256_file(context), "build_sha256": sha256_file(report)})
+        with patch("npu.shared_context.output_hashes", side_effect=lambda *_: context.write_bytes(b"changed")):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                _host_probes(encoder, 8, directory, "a" * 64)
+        with self.assertRaisesRegex(ValueError, "binding"):
+            _host_probes(encoder, 8, directory, "a" * 64)
 
     def test_split_preserves_binary_bytes_and_external_path(self):
         import onnx
