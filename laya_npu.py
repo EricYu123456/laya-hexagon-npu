@@ -21,7 +21,7 @@ import numpy as np
 import torch
 
 from npu.fidelity_runtime import (
-    artifact_metadata, attention_masks, correction_runtime_requirements, load_bucket_manifest,
+    artifact_metadata, attention_masks, boolean_setting, correction_runtime_requirements, load_bucket_manifest,
     qnn_backend_fingerprint, qnn_backend_identity, select_bucket, sha256_file,
     validate_correction_backend,
 )
@@ -87,10 +87,7 @@ class QNNEncoder(torch.nn.Module):
         self._session_bucket = None
         self._lock = threading.RLock()
         if cache_enabled is None:
-            setting = os.environ.get("LAYA_NPU_CONTEXT_CACHE", "1").strip().lower()
-            if setting not in {"0", "1", "false", "true", "no", "yes", "off", "on"}:
-                raise ValueError("LAYA_NPU_CONTEXT_CACHE must be a boolean value, such as 0 or 1")
-            cache_enabled = setting in {"1", "true", "yes", "on"}
+            cache_enabled = boolean_setting("LAYA_NPU_CONTEXT_CACHE", True)
         self.cache_enabled = bool(cache_enabled)
         self.cache_dir = Path(cache_dir or os.environ.get(
             "LAYA_NPU_CACHE_DIR", str(Path(__file__).resolve().parent / "npu/fidelity/context_cache")
@@ -333,6 +330,7 @@ class NPUAgent:
     """Delegate all Laya behavior to upstream, replacing only its encoder."""
 
     def __init__(self, model_id_or_path="models/multilingual", manifest_path=None):
+        selected_head = boolean_setting("LAYA_NPU_SELECTED_HEAD", False)
         if manifest_path is None:
             manifest_path = os.environ.get(
                 "LAYA_NPU_MANIFEST", str(Path(__file__).resolve().parent / "npu/fidelity/manifest.json")
@@ -362,6 +360,10 @@ class NPUAgent:
         })
         self._agent.model.encoder = adapter
         self._agent.model.eval()
+        if selected_head:
+            from npu.selected_head import install_selected_head
+            adapter.stats["selected_head"] = install_selected_head(self._agent.model)
+            self._fidelity_metadata["selected_head"] = True
         # The checkpoint's full encoder was needed for upstream architecture and
         # weight validation; retain only its embedding module after replacement.
         del encoder

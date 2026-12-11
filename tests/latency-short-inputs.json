@@ -1,0 +1,22 @@
+[
+  {
+    "id": "short-en",
+    "state": "The door is locked.",
+    "questions": {"locked": {"type": "noul", "instructions": "Is the door locked?"}}
+  },
+  {
+    "id": "short-zh",
+    "state": "發票已寄出。",
+    "questions": {"sent": {"type": "noul", "instructions": "發票寄出了嗎？"}}
+  },
+  {
+    "id": "short-choice",
+    "state": "All checks passed.",
+    "questions": {"next": {"type": "choice", "instructions": "Choose the next step.", "criteria": {"ship": "Release the build.", "hold": "Hold the build."}}}
+  },
+  {
+    "id": "one-option",
+    "state": "Ready.",
+    "questions": {"next": {"type": "choice", "instructions": "Choose.", "criteria": {"start": "Start."}}}
+  }
+]

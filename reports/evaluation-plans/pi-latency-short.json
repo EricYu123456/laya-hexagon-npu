@@ -1,0 +1,6 @@
+[
+  {"id":"short-en","file":"../../tests/latency-short-inputs.json","index":0},
+  {"id":"short-zh","file":"../../tests/latency-short-inputs.json","index":1},
+  {"id":"short-choice","file":"../../tests/latency-short-inputs.json","index":2},
+  {"id":"one-option","file":"../../tests/latency-short-inputs.json","index":3}
+]

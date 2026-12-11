@@ -28,11 +28,12 @@ import subprocess
 import sys
 
 from benchmark_fidelity import (
-    ROOT, PARQUET_SHA256, check_reference_metadata, decision_metrics, json_hash,
+    ROOT, PARQUET_SHA256, below_one_percent, check_reference_metadata, decision_metrics, json_hash,
     load_dataset, parse_row, read_jsonl, sha256_file, summarize_decisions,
     validate_reference_row,
 )
 from summarize_external import is_sha256, numeric_equal, require, upstream_identity
+from npu.fidelity_runtime import boolean_setting
 
 
 THRESHOLDS = {"decision_mismatch_max": .01, "mean_total_variation_max": .01}
@@ -68,7 +69,9 @@ def gate(metrics):
     passed = (summary["decisions"] > 0
               and summary["decision_mismatches"] * 100 <= summary["decisions"]
               and summary["total_variation"]["mean"] <= .01)
-    return {"fidelity": summary, "passes_one_percent": passed}
+    outside = sum(1 for item in metrics if item["decision_mismatch"] or not below_one_percent(item["total_variation"]))
+    return {"fidelity": summary, "passes_one_percent": passed,
+            "questions_outside_one_percent": outside, "every_question_within_one_percent": bool(metrics) and outside == 0}
 
 
 def bucket_calls(tokens, buckets):
@@ -203,6 +206,9 @@ def prepare(args):
                         "reference_sha256": sha256_file(ref_path)})
     require(common_model["model.safetensors"]["sha256"] == manifest["checkpoint_sha256"], "Candidate uses another checkpoint")
     heldout = read_json(ROOT / "reports/evaluation-plans/typed-decisions-heldout.json")
+    selected_head = boolean_setting("LAYA_NPU_SELECTED_HEAD", False)
+    resident_limit = int(os.environ.get("LAYA_NPU_RESIDENT_SESSIONS", "1"))
+    require(resident_limit >= 1, "Resident session limit must be positive")
     plan = {"kind": "laya_historical_one_percent_qualification", "format_version": 1,
             "frozen_utc": datetime.now(timezone.utc).isoformat(), "criteria": THRESHOLDS,
             "scope": "Historical regression; not a new independent held-out evaluation. All gates are required separately.",
@@ -212,7 +218,8 @@ def prepare(args):
             "checkpoint_sha256": manifest["checkpoint_sha256"], "model_files": common_model, "upstream_laya": common_identity,
             "source_typed_reference_sha256": sha256_file(original_path), "source_typed_dataset_sha256": PARQUET_SHA256,
             "historical_inventory_sha256": INVENTORY_SHA256,
-            "harness_sha256": {p: sha256_file(ROOT / p) for p in HARNESS}, "suites": entries,
+            "selected_head": selected_head, "resident_session_limit": resident_limit,
+            "harness_sha256": {p: sha256_file(ROOT / p) for p in qualification_sources(selected_head)}, "suites": entries,
             "subsets": {"typed-historical-heldout": {"suite": "typed-decisions-full", "indices": heldout["selection"]},
                         "typed-development": {"suite": "typed-decisions-full", "indices": list(range(1, 400, 25))},
                         "legacy-accuracy-probes": {"suite": "legacy", "indices": list(range(4))},
@@ -226,6 +233,9 @@ def validate_plan(directory):
     inventory = {entry["name"]: entry for entry in historical_inventory()}
     require(plan.get("kind") == "laya_historical_one_percent_qualification" and plan.get("format_version") == 1, "Unsupported plan")
     require(plan.get("criteria") == THRESHOLDS, "Cannot relax 1% thresholds")
+    require(type(plan.get("selected_head", False)) is bool, "Invalid selected-head setting")
+    limit = plan.get("resident_session_limit", 1)
+    require(type(limit) is int and limit >= 1, "Invalid resident session limit")
     require(plan.get("historical_inventory_sha256") == INVENTORY_SHA256, "Qualification inventory differs")
     require(plan.get("source_typed_reference_sha256") == inventory["typed-decisions-full"]["reference_sha256"]
             and plan.get("source_typed_dataset_sha256") == PARQUET_SHA256, "Original typed source binding differs")
@@ -264,10 +274,15 @@ def frozen_manifest(plan, directory):
     return manifest
 
 
+def qualification_sources(selected_head):
+    return (*HARNESS, "npu/selected_head.py") if selected_head else HARNESS
+
+
 def validate_live_assets(plan):
     require(sha256_file(plan["manifest_path"]) == plan["manifest_sha256"], "Frozen candidate manifest changed")
     require({k: sha256_file(p) for k, p in plan["graph_paths"].items()} == plan["graph_sha256_by_bucket"], "Frozen candidate graph changed")
-    require({p: sha256_file(ROOT / p) for p in HARNESS} == plan["harness_sha256"], "Frozen inference/audit code changed")
+    sources = qualification_sources(plan.get("selected_head", False))
+    require({p: sha256_file(ROOT / p) for p in sources} == plan["harness_sha256"], "Frozen inference/audit code changed")
 
 
 def audit_suite(entry, plan, directory):
@@ -290,6 +305,7 @@ def audit_suite(entry, plan, directory):
     require(assets.get("manifest_sha256") == plan["manifest_sha256"] and assets.get("checkpoint_sha256") == plan["checkpoint_sha256"]
             and assets.get("manifest", {}).get("model_sha256") == graphs, "Manifest binding differs")
     require(assets["manifest"] == frozen_manifest(plan, directory), "Candidate embedded manifest differs from frozen evidence")
+    require(assets.get("selected_head", False) is plan.get("selected_head", False), "Selected-head setting differs")
     buckets = sorted(int(k) for k in graphs)
     require(assets.get("supported_buckets") == buckets, "Supported buckets differ")
     require([p["id"] for p in suite] == [r["id"] for r in candidate["records"]], "Candidate complete coverage/order differs")
@@ -311,6 +327,12 @@ def audit_suite(entry, plan, directory):
         per_request.append(list(metrics.values()))
         all_metrics.extend(metrics.values())
     stats = candidate.get("accelerator_stats_after_measurement") or {}
+    if plan.get("selected_head"):
+        head = stats.get("selected_head") or {}
+        require(head.get("calls", 0) > 0 and 0 < head.get("selected_query_rows", 0) < head.get("full_query_rows", 0),
+                "Missing evidence that the final head used selected queries")
+    if "resident_session_limit" in plan:
+        require(stats.get("resident_session_limit") == plan["resident_session_limit"], "Resident session limit differs")
     require(stats.get("npu_calls") == len(all_metrics) and stats.get("bucket_calls") == dict(expected_total)
             and stats.get("cpu_fallbacks") == 0, "Aggregate NPU counters differ")
     require(stats.get("backend_fingerprint", {}).get("cpu_ep_fallback") is False, "Backend does not confirm strict execution")
@@ -373,7 +395,9 @@ def run(args):
     plan = validate_plan(directory)
     validate_live_assets(plan)
     env = os.environ.copy()
-    env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1")
+    env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1",
+               LAYA_NPU_SELECTED_HEAD="1" if plan.get("selected_head") else "0",
+               LAYA_NPU_RESIDENT_SESSIONS=str(plan.get("resident_session_limit", 1)))
     for entry in plan["suites"]:
         dest = directory / entry["candidate"]
         if dest.exists():

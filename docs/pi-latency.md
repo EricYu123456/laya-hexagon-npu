@@ -14,6 +14,8 @@ python benchmark_latency.py --output .work/alternating.json --pattern alternatin
 
 Each command launches two fresh processes, one after the other. The CPU worker loads upstream Laya. The NPU worker loads the configured deployment manifest. Both use four PyTorch CPU threads and one inter-op thread. The timer surrounds a complete `agent.predict` call, including tokenization and the decision heads. HTTP transport and process startup are outside the timer.
 
+For four small single-question requests, add `--plan reports/evaluation-plans/pi-latency-short.json`. These English and Traditional Chinese fixtures cover boolean decisions, a two-option choice, and a one-option choice. The report gives the actual tokenizer lengths.
+
 The [default plan](../reports/evaluation-plans/pi-latency.json) names exact inputs from the archived suites and the service example. It includes a 1,024-token single question and three five-question CLI requests. Use `--cases alarm refund` to select specific inputs. Edit a copy of the plan to test a different request mix. Paths in the plan are relative to its directory.
 
 * **Steady** warms each case once, then measures it five times consecutively.
@@ -29,3 +31,5 @@ Use `--require-every-question` when the 1% bound needs to hold for each individu
 For requests that alternate between lengths, set `LAYA_NPU_RESIDENT_SESSIONS=2` to retain two QNN sessions in memory. The default is one. When the next length would exceed the limit, the adapter releases the least recently used session before loading the new one. The disk context cache still applies on a new load. Check `session_creations`, `session_evictions`, and the service cgroup's memory peak with the actual graph sizes and request mix.
 
 The Pi has two CPU core types. Record their placement when comparing runs. On a Rubik Pi 3 where cores 4–7 are the four performance cores, prefix the entire benchmark command with `taskset -c 4-7` to give both workers that affinity. The JSON records the affinity for each backend. Compare absolute CPU and NPU times as well as their ratio when changing the request order.
+
+Set `LAYA_NPU_SELECTED_HEAD=1` to evaluate a shorter final step in the FP32 CPU decision head. Laya reads the summary token at position zero and the option markers from the last Transformer layer. This setting computes those query rows while keeping all input keys and values available to attention. Upstream Laya still scores the options and formats its answers. The original full head is the default. Different FP32 kernel reduction orders can change the last digits, so run the fidelity qualification with the same setting. New qualification plans record the head choice, its code hash when enabled, and the resident-session limit.

@@ -14,6 +14,9 @@ class LatencyTests(unittest.TestCase):
         self.assertEqual(list(cases[1]["questions"]), ["action"])
         with self.assertRaises(ValueError):
             load_plan(plan, ["missing"])
+        short_cases = load_plan(plan.with_name("pi-latency-short.json"), [])
+        self.assertEqual(len(short_cases), 4)
+        self.assertEqual(len(short_cases[-1]["questions"]["next"]["criteria"]), 1)
 
     def test_ratio_uses_medians_and_fidelity_gate_is_strict(self):
         q = {"type": "noul", "instructions": "Is it ready?"}

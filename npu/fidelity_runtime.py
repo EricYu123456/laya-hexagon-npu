@@ -11,6 +11,13 @@ from pathlib import Path
 import numpy as np
 
 
+def boolean_setting(name, default):
+    value = os.environ.get(name, "1" if default else "0").strip().lower()
+    if value not in {"0", "1", "false", "true", "no", "yes", "off", "on"}:
+        raise ValueError(f"{name} must be a boolean value, such as 0 or 1")
+    return value in {"1", "true", "yes", "on"}
+
+
 def select_bucket(buckets, sequence_length):
     """Select capacity without changing or truncating the original sequence."""
     if sequence_length < 1:
