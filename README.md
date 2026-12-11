@@ -226,6 +226,7 @@ The HTTP API accepts **1–4 questions**, **2–12 options for choice/score**, a
 
 - [Build and calibration recipes](docs/build-fidelity.md)
 - [Deployment, verification and rollback](docs/deployment.md)
+- [Measure same-board CPU and NPU latency](docs/pi-latency.md)
 - [Fidelity methodology and reproducible evaluations](docs/fidelity-method.md)
 - [One-percent historical qualification](docs/one-percent-qualification.md)
 - [Recorded reports and raw outputs](reports/README.md)

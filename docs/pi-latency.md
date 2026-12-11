@@ -1,0 +1,25 @@
+# Measure CPU and NPU latency on the same Pi
+
+From the project directory, use the service environment and precompiled NPU contexts:
+
+```bash
+source .venv/bin/activate
+set -a
+source service.env
+set +a
+source npu/env.sh
+python benchmark_latency.py --output .work/steady.json
+python benchmark_latency.py --output .work/alternating.json --pattern alternating --npu-first
+```
+
+Each command launches two fresh processes, one after the other. The CPU worker loads upstream Laya. The NPU worker loads the configured deployment manifest. Both use four PyTorch CPU threads and one inter-op thread. The timer surrounds a complete `agent.predict` call, including tokenization and the decision heads. HTTP transport and process startup are outside the timer.
+
+The [default plan](../reports/evaluation-plans/pi-latency.json) names exact inputs from the archived suites and the service example. It includes a 1,024-token single question and three five-question CLI requests. Use `--cases alarm refund` to select specific inputs. Edit a copy of the plan to test a different request mix. Paths in the plan are relative to its directory.
+
+* **Steady** warms each case once, then measures it five times consecutively.
+* **Alternating** warms the list once, then cycles through it five times in its declared order. Timings include context reloads caused by switching lengths.
+* **Speedup** is the native CPU median divided by the NPU median for the same case. The report includes all samples, p90 latency, each case's first invocation, process peak RSS, package versions, temperatures when available, and per-call NPU counters.
+
+The comparison verifies identical input tokens and marker positions, records outputs, and checks that every question ran on the NPU encoder. Add `--require-targets` to return a nonzero exit code if any selected case has less than 2× speedup, at least 1% decision disagreement, or mean total variation of at least 0.01. These gates cover only the named cases. Run the [full fidelity qualification](one-percent-qualification.md) to measure agreement across all nine historical suites.
+
+A fresh process can reuse OS file-cache pages. The first invocation can include a cached QNN session load. The per-call `session_loads` field shows when one occurred. Peak process RSS and the service's 4 GiB cgroup memory peak measure different things.

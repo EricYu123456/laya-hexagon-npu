@@ -1,0 +1,34 @@
+import copy
+from pathlib import Path
+import unittest
+
+from benchmark_latency import compare, load_plan
+
+
+class LatencyTests(unittest.TestCase):
+    def test_frozen_fixtures_include_nested_and_multiquestion_inputs(self):
+        plan = Path(__file__).resolve().parents[1] / "reports/evaluation-plans/pi-latency.json"
+        cases = load_plan(plan, ["refund", "long-action"])
+        self.assertEqual([c["id"] for c in cases], ["refund", "long-action"])
+        self.assertEqual(len(cases[0]["questions"]), 2)
+        self.assertEqual(list(cases[1]["questions"]), ["action"])
+        with self.assertRaises(ValueError):
+            load_plan(plan, ["missing"])
+
+    def test_ratio_uses_medians_and_fidelity_gate_is_strict(self):
+        q = {"type": "noul", "instructions": "Is it ready?"}
+        sample = {"id": "single", "state": "ready", "questions": {"ok": q}}
+        answer = {"type": "noul", "noul": .5, "confidence": .5, "action": {"act_probability": 1}}
+        row = {"samples_ms": [200, 300, 1000], "tokens": {"ok": {"tokens": 10}},
+               "result": {"answers": {"ok": answer}, "usage": {"input_tokens": 10}}}
+        cpu = {"records": {"single": row}, "model_files": {}, "runtime": {}}
+        npu = copy.deepcopy(cpu)
+        npu["records"]["single"]["samples_ms"] = [30, 150, 2000]
+        result = compare([sample], cpu, npu)[0]
+        self.assertEqual(result["speedup"], 2)
+        self.assertTrue(result["passes"])
+        npu["records"]["single"]["result"]["answers"]["ok"]["noul"] = .51
+        self.assertFalse(compare([sample], cpu, npu)[0]["passes"])
+        npu["records"]["single"]["tokens"]["ok"]["tokens"] = 9
+        with self.assertRaisesRegex(ValueError, "inputs differ"):
+            compare([sample], cpu, npu)

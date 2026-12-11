@@ -1,0 +1,184 @@
+"""Measure complete Laya predictions on the same board using both backends."""
+import argparse
+from datetime import datetime, timezone
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import statistics
+import tempfile
+import time
+
+from benchmark_fidelity import (
+    ROOT, accelerator_stats, candidate_assets, decision_metrics, json_hash, load_agent,
+    model_fingerprint, percentile, runtime_info, sha256_file, summarize_decisions, token_metadata,
+)
+from benchmark_probes import expected_bucket_calls, validate_suite
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_plan(path, selection):
+    cases = []
+    for item in read_json(path):
+        data = read_json(path.parent / item["file"])
+        case = data[item["index"]] if "index" in item else data
+        questions = case["questions"]
+        if "questions" in item:
+            questions = {k: questions[k] for k in item["questions"]}
+        cases.append({"id": item["id"], "state": case["state"], "questions": questions})
+    validate_suite(cases)
+    if selection:
+        ids = {case["id"] for case in cases}
+        if set(selection) - ids or len(selection) != len(set(selection)):
+            raise ValueError("Unknown or duplicate case in --cases")
+        cases = [case for case in cases if case["id"] in selection]
+    return cases
+
+
+def temperatures():
+    values = {}
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        try:
+            name = (zone / "type").read_text().strip()
+            if name.startswith(("cpu", "nspss")):
+                values[name] = int((zone / "temp").read_text()) / 1000
+        except (OSError, ValueError):
+            continue
+    return values
+
+
+def worker(args, cases, backend, output):
+    import resource
+    import torch
+    initial_temps = temperatures()
+    started = time.perf_counter()
+    args.backend = backend
+    args.module = args.npu_module if backend == "npu" else None
+    torch.set_num_interop_threads(1)
+    agent, module = load_agent(args)
+    load_seconds = time.perf_counter() - started
+    records = {case["id"]: {"samples_ms": []} for case in cases}
+    order = []
+    buckets = agent.fidelity_metadata()["supported_buckets"] if backend == "npu" else []
+
+    def predict(case, warmup):
+        state, questions = case["state"], case["questions"]
+        row = records[case["id"]]
+        before = accelerator_stats(agent)
+        begin = time.perf_counter_ns()
+        result = agent.predict(state, questions)
+        elapsed_ms = (time.perf_counter_ns() - begin) / 1e6
+        if "result" not in row:
+            row["first_predict_ms"] = elapsed_ms
+            row["result"] = result
+            row["tokens"] = token_metadata(agent, module, state, questions, reference=backend == "cpu")
+        elif row["result"] != result:
+            raise ValueError(f"Repeated inference changed output for {case['id']}")
+        if result["usage"]["input_tokens"] != sum(rec["tokens"] for rec in row["tokens"].values()):
+            raise ValueError(f"Reported token count differs for {case['id']}")
+        item = {"case": case["id"], "warmup": warmup, "elapsed_ms": elapsed_ms}
+        if backend == "npu":
+            after = accelerator_stats(agent)
+            bucket_counts = {k: v - before["bucket_calls"].get(k, 0)
+                             for k, v in after["bucket_calls"].items() if v != before["bucket_calls"].get(k, 0)}
+            if (bucket_counts != expected_bucket_calls(row["tokens"], buckets)
+                    or after["npu_calls"] - before["npu_calls"] != len(questions) or after["cpu_fallbacks"]):
+                raise ValueError(f"Strict encoder execution not verified for {case['id']}")
+            item.update(bucket_calls=bucket_counts, session_loads=after["session_creations"] - before["session_creations"])
+        if not warmup:
+            row["samples_ms"].append(elapsed_ms)
+        order.append(item)
+
+    if args.pattern == "steady":
+        for case in cases:
+            predict(case, warmup=True)
+            for _ in range(args.repeats):
+                predict(case, warmup=False)
+            print(f"{backend} {case['id']} median {statistics.median(records[case['id']]['samples_ms']):.1f} ms", flush=True)
+    else:
+        for case in cases:
+            predict(case, warmup=True)
+        for _ in range(args.repeats):
+            for case in cases:
+                predict(case, warmup=False)
+    report = {"load_seconds": load_seconds, "records": records, "order": order, "runtime": runtime_info(),
+              "module": module.__name__, "module_sha256": sha256_file(module.__file__),
+              "model_files": model_fingerprint(args.model_dir),
+              "peak_process_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+              "temperature_celsius_before": initial_temps, "temperature_celsius_after": temperatures(),
+              "cpu_affinity": sorted(os.sched_getaffinity(0))}
+    if backend == "npu":
+        report.update(assets=candidate_assets(agent), counters=accelerator_stats(agent))
+    output.write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
+
+
+def compare(cases, cpu, npu):
+    if cpu["model_files"] != npu["model_files"] or cpu["runtime"] != npu["runtime"]:
+        raise ValueError("CPU and NPU workers measured different checkpoints or runtimes")
+    rows = []
+    for case in cases:
+        ref, cand = [run["records"][case["id"]] for run in (cpu, npu)]
+        if ref["tokens"] != cand["tokens"] or ref["result"]["usage"] != cand["result"]["usage"]:
+            raise ValueError(f"CPU and NPU inputs differ for {case['id']}")
+        errors = [decision_metrics(q, ref["result"]["answers"][qid], cand["result"]["answers"][qid])
+                  for qid, q in case["questions"].items()]
+        fidelity = summarize_decisions(errors)
+        cpu_ms, npu_ms = [statistics.median(row["samples_ms"]) for row in (ref, cand)]
+        rows.append({"id": case["id"], "input_sha256": json_hash(case),
+                     "question_tokens": [r["tokens"] for r in ref["tokens"].values()],
+                     "cpu_median_ms": cpu_ms, "npu_median_ms": npu_ms,
+                     "cpu_p90_ms": percentile(ref["samples_ms"], 0.9),
+                     "npu_p90_ms": percentile(cand["samples_ms"], 0.9),
+                     "speedup": cpu_ms / npu_ms, "fidelity": fidelity,
+                     "passes": cpu_ms / npu_ms >= 2 and fidelity["decision_error_percent"] < 1
+                               and fidelity["total_variation"]["mean"] < 0.01})
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path, default=ROOT / "reports/evaluation-plans/pi-latency.json")
+    parser.add_argument("--cases", nargs="+", help="Measure only these named cases from the plan")
+    parser.add_argument("--model-dir", type=Path, default=ROOT / "models/multilingual")
+    parser.add_argument("--npu-module", help="Optional evaluation adapter (CPU always uses original Laya)")
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--pattern", choices=["steady", "alternating"], default="steady")
+    parser.add_argument("--npu-first", action="store_true")
+    parser.add_argument("--require-targets", action="store_true", help="Exit nonzero if any selected case misses its target")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.output.exists() or args.repeats < 1 or args.threads < 1:
+        parser.error("Use a fresh output file and positive threads and repeats")
+    cases = load_plan(args.plan, args.cases)
+    order = ["npu", "cpu"] if args.npu_first else ["cpu", "npu"]
+    runs = {}
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        for backend in order:
+            file = Path(tmp) / (backend + ".json")
+            proc = multiprocessing.get_context("spawn").Process(target=worker, args=(args, cases, backend, file))
+            proc.start()
+            proc.join()
+            if proc.exitcode != 0:
+                raise RuntimeError(f"{backend} worker exited with {proc.exitcode}")
+            runs[backend] = read_json(file)
+        rows = compare(cases, runs["cpu"], runs["npu"])
+        report = {"created_utc": datetime.now(timezone.utc).isoformat(), "pattern": args.pattern,
+                  "backend_order": order, "threads": args.threads, "interop_threads": 1, "repeats": args.repeats,
+                  "harness_sha256": {name: sha256_file(ROOT / name) for name in
+                                      ("benchmark_latency.py", "benchmark_fidelity.py", "benchmark_probes.py")},
+                  "summary": rows, "all_selected_pass": all(row["passes"] for row in rows), "measurements": runs}
+        staged = Path(tmp) / "comparison.json"
+        staged.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        os.link(staged, args.output)
+    for row in rows:
+        print(f"{row['id']}: {row['speedup']:.2f}x, mean TV {100*row['fidelity']['total_variation']['mean']:.3f}%")
+    return int(args.require_targets and not report["all_selected_pass"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,34 @@
+[
+  {
+    "id": "alarm",
+    "file": "../qualification-2026-10-03/massive-zh-TW-suite.json",
+    "index": 0
+  },
+  {
+    "id": "refund",
+    "file": "../../example.json"
+  },
+  {
+    "id": "typed-five",
+    "file": "../qualification-2026-10-03/typed-decisions-full-suite.json",
+    "index": 1
+  },
+  {
+    "id": "typed-630",
+    "file": "../qualification-2026-10-03/typed-decisions-full-suite.json",
+    "index": 151
+  },
+  {
+    "id": "typed-352",
+    "file": "../qualification-2026-10-03/typed-decisions-full-suite.json",
+    "index": 376
+  },
+  {
+    "id": "long-action",
+    "file": "../qualification-2026-10-03/long-input-suite.json",
+    "index": 0,
+    "questions": [
+      "action"
+    ]
+  }
+]

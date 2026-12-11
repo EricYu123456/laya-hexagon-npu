@@ -168,7 +168,9 @@ def prepare(args):
     require(isinstance(manifest.get("buckets"), dict), "Qualification requires a bucket dictionary")
     graphs = {str(k): (manifest_path.parent / v).resolve() for k, v in manifest["buckets"].items()}
     hashes = {k: sha256_file(p) for k, p in graphs.items()}
-    require(set(hashes) == {"768", "1024"} and manifest.get("model_sha256") == hashes, "Frozen graph/manifest bindings differ")
+    require({"768", "1024"}.issubset(hashes) and all(k.isdecimal() and str(int(k)) == k
+            and 0 < int(k) <= 1024 for k in hashes) and manifest.get("model_sha256") == hashes,
+            "Frozen graph/manifest bindings differ")
     original_path = ROOT / "reports/qualification-2026-09-29/reference-wsl.jsonl"
     metadata, originals = read_jsonl(original_path)
     typed_suite, typed_ref = typed_probe_reference(rows, metadata, originals, sha256_file(original_path))
