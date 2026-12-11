@@ -37,6 +37,21 @@ class FidelityInputTests(unittest.TestCase):
         global_mask, local_mask = attention_masks(64, 47)
         np.testing.assert_array_equal(global_mask, local_mask)
 
+    def test_shifted_windows_are_byte_identical_contiguous_independent_feeds(self):
+        for width in (1, 7, 56, 64, 65, 66, 168, 200, 352, 640, 768, 1024):
+            positions = np.arange(width)
+            distance = np.abs(positions[:, None] - positions[None, :])
+            for length in {1, (width + 1) // 2, width}:
+                valid = np.broadcast_to(positions < length, (width, width))
+                for radius in (0, 64, width):
+                    masks = attention_masks(width, length, radius, -75.125)
+                    self.assertFalse(np.shares_memory(*masks))
+                    for mask, visible in zip(masks, (valid, valid & (distance <= radius))):
+                        expected = np.where(visible, 0.0, -75.125).astype(np.float32)
+                        self.assertTrue(mask.flags.c_contiguous and mask.flags.writeable)
+                        self.assertEqual(mask.shape, (1, 1, width, width))
+                        self.assertEqual(mask.tobytes(), expected.tobytes())
+
     def test_invalid_mask_parameters_rejected(self):
         for penalty in [0, 1, float("nan"), float("-inf")]:
             with self.assertRaises(ValueError):

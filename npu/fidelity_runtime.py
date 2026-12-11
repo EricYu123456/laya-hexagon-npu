@@ -47,14 +47,20 @@ def attention_masks(bucket, sequence_length, local_radius=64, mask_penalty=-100.
         raise ValueError("local_radius must not be negative")
     if not math.isfinite(mask_penalty) or mask_penalty >= 0:
         raise ValueError("mask_penalty must be finite and negative")
-    positions = np.arange(bucket)
-    valid_keys = positions < sequence_length
-    global_mask = np.broadcast_to(valid_keys[None, :], (bucket, bucket))
-    local_mask = global_mask & (np.abs(positions[:, None] - positions[None, :]) <= local_radius)
-    return tuple(
-        np.where(visible, 0.0, mask_penalty).astype(np.float32)[None, None, :, :]
-        for visible in (global_mask, local_mask)
-    )
+    global_mask = np.empty((bucket, bucket), dtype=np.float32)
+    global_mask[:, :sequence_length] = 0
+    global_mask[:, sequence_length:] = mask_penalty
+    if local_radius >= bucket - 1:
+        local_mask = global_mask.copy()
+    else:
+        # Each row is a shifted window of the same distance penalties.
+        # Row i starts at bucket - 1 - i, so column j uses offset j - i.
+        offsets = np.arange(1 - bucket, bucket)
+        penalties = np.where(np.abs(offsets) <= local_radius, 0.0, mask_penalty).astype(np.float32)
+        windows = np.lib.stride_tricks.sliding_window_view(penalties, bucket)
+        local_mask = windows[::-1].copy()
+        local_mask[:, sequence_length:] = mask_penalty
+    return global_mask[None, None], local_mask[None, None]
 
 
 def load_bucket_manifest(path):
