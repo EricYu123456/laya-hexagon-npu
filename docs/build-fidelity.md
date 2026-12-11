@@ -242,3 +242,16 @@ python npu/compile_contexts.py --manifest "$LAYA_NPU_MANIFEST" --verify-reload
 ```
 
 The merged manifest binds each graph to its checksum, the calibration backend, and its shape provenance when available. Use a prepared cache matching the graph set. A new empty cache requires compiling every included graph and the long graph may need temporary swap as described in the deployment guide.
+
+### Experimental residual quantization
+
+Some layers split a token's features into several bands, then divide each band by the same maximum magnitude before joining them for normalization. In floating point these ratios lie between −1 and 1. Calibrating the integer range from the observed samples alone can clip uncommon values. The following experiment gives the divided bands and their concatenation a common 16-bit range, with zero at 32768 and a step of 1/32767.
+
+Run this step **before** offset calibration on each uncorrected single-length export. For example, to use the derived 64-token graph, pass its manifest and a fresh directory.
+
+```bash
+python -m npu.bound_residuals --length 64 \
+  --source-manifest .work/short64/manifest.json --output-dir .work/bounded64
+```
+
+The tool checks the source digest, the shared per-token divisor, coverage of all feature bands, and the quantization parameters. It writes the transformed graph, a manifest and `range-report.json`. For the October recipe the expected counts are 88 joins and 440 quantization pairs. Use the transformed directory as `src` and a fresh calibration directory as `run` in the preceding steps. Build all members of the deployment set with the same policy. Validate the new artifacts against native Laya before changing a deployment. Integer rounding in the divisor and later layers can still change probabilities and decisions.
