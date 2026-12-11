@@ -63,6 +63,61 @@ def timing_breakdown(before, after, elapsed_ms):
     return timings
 
 
+def transition_cycle(cases):
+    """Visit each ordered pair once, starting after a warmup ending in cases[-1]."""
+    # Concatenate singleton and two-letter Lyndon words in lexical order
+    # to form an order-two de Bruijn cycle. The last case closes the loop.
+    for i, source in enumerate(cases):
+        yield source
+        for target in cases[i + 1:]:
+            yield source
+            yield target
+
+
+def transition_buckets(warmup):
+    """An unambiguous graph transition needs one distinct bucket per case."""
+    buckets = {}
+    for item in warmup:
+        if len(item["bucket_calls"]) != 1:
+            raise ValueError("Each transition case must use exactly one NPU bucket")
+        buckets[item["case"]] = int(next(iter(item["bucket_calls"])))
+    if len(buckets) < 2 or len(set(buckets.values())) != len(buckets):
+        raise ValueError("Use at least two transition cases with distinct NPU buckets")
+    return buckets
+
+
+def transition_summary(npu, repeats):
+    """Compare each timed transition to repeating the identical destination request."""
+    order = npu["order"]
+    warmup = [item for item in order if item["warmup"]]
+    buckets = transition_buckets(warmup)
+    groups = {(a, b): [] for a in buckets for b in buckets}
+    previous = warmup[-1]["case"]
+    for item in order[len(warmup):]:
+        current = item["case"]
+        if item["warmup"] or set(item["bucket_calls"]) != {str(buckets[current])}:
+            raise ValueError("Inconsistent graph transition after warmup")
+        groups[previous, current].append(item)
+        previous = current
+    if any(len(samples) != repeats for samples in groups.values()):
+        raise ValueError("Incomplete graph transition coverage")
+    rows = []
+    for (source, target), samples in groups.items():
+        same = groups[target, target]
+        elapsed = statistics.median(s["elapsed_ms"] for s in samples)
+        rows.append({
+            "from_case": source, "to_case": target,
+            "from_bucket": buckets[source], "to_bucket": buckets[target],
+            "samples": len(samples),
+            "session_loads": sum(s["session_loads"] for s in samples),
+            "selection_median_ms": statistics.median(s["timing_ms"]["selection"] for s in samples),
+            "run_median_ms": statistics.median(s["timing_ms"]["run"] for s in samples),
+            "predict_median_ms": elapsed,
+            "delta_vs_same_bucket_ms": elapsed - statistics.median(s["elapsed_ms"] for s in same),
+        })
+    return rows
+
+
 def worker(args, cases, backend, output):
     import resource
     import torch
@@ -122,8 +177,12 @@ def worker(args, cases, backend, output):
     else:
         for case in cases:
             predict(case, warmup=True)
+        if args.pattern == "transitions" and backend == "npu":
+            transition_buckets(order)
+            if any("timing_ms" not in item for item in order):
+                raise ValueError("Transition measurements require encoder stage timing")
         for _ in range(args.repeats):
-            for case in cases:
+            for case in transition_cycle(cases) if args.pattern == "transitions" else cases:
                 predict(case, warmup=False)
     report = {"load_seconds": load_seconds, "records": records, "order": order, "runtime": runtime_info(),
               "module": module.__name__, "module_sha256": sha256_file(module.__file__),
@@ -175,7 +234,8 @@ def main():
                         help="Pause before each measured prediction on both backends, outside the timer")
     parser.add_argument("--require-no-reloads", action="store_true",
                         help="Exit nonzero if a measured request creates an NPU session after warmup")
-    parser.add_argument("--pattern", choices=["steady", "alternating"], default="steady")
+    parser.add_argument("--pattern", choices=["steady", "alternating", "transitions"], default="steady",
+                        help="Use transitions to measure every ordered pair of distinct fixtures, including self-pairs")
     parser.add_argument("--npu-first", action="store_true")
     parser.add_argument("--require-targets", action="store_true", help="Exit nonzero if any selected case misses its target")
     parser.add_argument("--require-every-question", action="store_true",
@@ -187,6 +247,8 @@ def main():
     if args.output.exists() or args.repeats < 1 or args.threads < 1:
         parser.error("Use a fresh output file and positive threads and repeats")
     cases = load_plan(args.plan, args.cases)
+    if args.pattern == "transitions" and len(cases) < 2:
+        parser.error("Transitions require at least two cases")
     order = ["npu", "cpu"] if args.npu_first else ["cpu", "npu"]
     runs = {}
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -209,6 +271,8 @@ def main():
                   "summary": rows, "all_selected_pass": all(row["passes"] for row in rows),
                   "all_questions_and_speed_pass": all(row["passes_every_question_and_speed"] for row in rows),
                   "measurements": runs}
+        if args.pattern == "transitions":
+            report["transitions"] = transition_summary(runs["npu"], args.repeats)
         staged = Path(tmp) / "comparison.json"
         staged.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         os.link(staged, args.output)

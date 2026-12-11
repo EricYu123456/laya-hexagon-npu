@@ -110,6 +110,20 @@ export LAYA_NPU_SELECTED_HEAD=1
 
 This configuration pays the loading cost at startup. Check `session_creations`, `session_evictions` and per-request `session_loads` in the latency report. With all six graphs pinned, expect six creations, zero evictions and zero loads during requests. The selected head is an independent opt-in optimization. Re-run whole-model comparisons when enabling it.
 
+## Measure the cost of changing input length
+
+After pinning all six lengths, run a balanced sequence on the board.
+
+```bash
+taskset -c 4-7 python benchmark_latency.py --pattern transitions --repeats 3 \
+  --plan reports/evaluation-plans/pi-latency-transitions.json --npu-first \
+  --require-no-reloads --output .work/transitions.json
+```
+
+Each case uses one question and a distinct graph in the six-length configuration. After warmup, each backend executes all 36 ordered pairs three times, including six same-graph pairs per round. The prior request doubles as the source of the next pair. Both backends see the same sequence. With other graph sets, use `--cases` or supply a plan with one case per length of interest.
+
+In `transitions`, `delta_vs_same_bucket_ms` subtracts the median time for repeating the destination from the median time for reaching it from the specified source. For example, compare 1024 → 64 with 64 → 64. This controls for how much work the destination itself requires. Small negative differences are possible with timing noise. The report also records session creations during each pair, time to select the session, and time inside the encoder runtime. Selection includes any time spent loading sessions. Use the raw samples and more repeats when the differences are small.
+
 ## Compare a shared graph to a standalone host build
 
 The largest graph can be expensive to compile on the Pi. If a native cache entry is unavailable, compile that graph independently with `npu.compile_host_context build` on x86 in addition to building the shared group. Copy both bundles to the board. For example, to compare a shared 768/1024 group to a native 768 reference and an independently compiled host 1024 reference, run this on the Pi.

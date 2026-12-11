@@ -1,8 +1,10 @@
 import copy
+from collections import Counter
+from itertools import product
 from pathlib import Path
 import unittest
 
-from benchmark_latency import compare, load_plan, timing_breakdown
+from benchmark_latency import compare, load_plan, timing_breakdown, transition_cycle, transition_summary
 
 
 class LatencyTests(unittest.TestCase):
@@ -20,6 +22,38 @@ class LatencyTests(unittest.TestCase):
         full_cycle = load_plan(plan.with_name("pi-latency-all.json"), [])
         self.assertEqual(len(full_cycle), 7)
         self.assertEqual(list(full_cycle[2]["questions"]), ["route"])
+        transitions = load_plan(plan.with_name("pi-latency-transitions.json"), [])
+        self.assertEqual([len(case["questions"]) for case in transitions], [1] * 6)
+
+    def test_transition_cycles_cover_every_ordered_pair_once_per_repeat(self):
+        for size in (2, 3, 4, 6, 9):
+            cases = list(range(size))
+            order = [cases[-1]] + list(transition_cycle(cases)) * 3
+            pairs = Counter(zip(order, order[1:]))
+            self.assertEqual(pairs, {p: 3 for p in product(cases, repeat=2)})
+
+    def test_transitions_compare_to_same_destination_and_count_reloads(self):
+        cases = ["small", "large"]
+        order = []
+        for i, name in enumerate(cases + list(transition_cycle(cases))):
+            change = i >= 2 and order[-1]["case"] != name
+            order.append({"case": name, "bucket_calls": {"64" if name == "small" else "768": 1},
+                          "elapsed_ms": (100 if name == "small" else 800) + (3 if change else 0),
+                          "warmup": i < 2, "timing_ms": {"selection": .25, "run": 50},
+                          "session_loads": int(change)})
+        rows = transition_summary({"order": order}, 1)
+        self.assertEqual([(r["from_bucket"], r["to_bucket"]) for r in rows],
+                         [(64, 64), (64, 768), (768, 64), (768, 768)])
+        self.assertEqual([r["delta_vs_same_bucket_ms"] for r in rows], [0, 3, 3, 0])
+        self.assertEqual([r["session_loads"] for r in rows], [0, 1, 1, 0])
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            transition_summary({"order": order[:-1]}, 1)
+        order[1]["bucket_calls"] = {"64": 1}
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            transition_summary({"order": order}, 1)
+        order[1]["bucket_calls"] = {"64": 1, "768": 1}
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            transition_summary({"order": order}, 1)
 
     def test_timing_breakdown_excludes_duplicate_session_load_time(self):
         before = {"encoder_timing_ns": {"selection": 1000, "input": 0, "run": 0, "output": 0}}
