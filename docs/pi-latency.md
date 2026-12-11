@@ -34,4 +34,20 @@ For requests that alternate between lengths, set `LAYA_NPU_RESIDENT_SESSIONS=2` 
 
 The Pi has two CPU core types. Record their placement when comparing runs. On a Rubik Pi 3 where cores 4–7 are the four performance cores, prefix the entire benchmark command with `taskset -c 4-7` to give both workers that affinity. The JSON records the affinity for each backend. Compare absolute CPU and NPU times as well as their ratio when changing the request order.
 
+### Measure switches after idle periods
+
+With the [six pinned graphs](host-contexts.md#pin-long-graphs-without-compiling-them-again), this cycle exercises 192 → 64 → 256 → 192 → 768 → 384 → 1024. To measure the effect of idle periods on the same workload, use a new output path for each run.
+
+```bash
+for idle in 0 1 10; do
+  taskset -c 4-7 python benchmark_latency.py \
+    --plan reports/evaluation-plans/pi-latency-all.json --pattern alternating \
+    --idle-seconds "$idle" --require-no-reloads --output ".work/cycle-$idle.json"
+done
+```
+
+Both workers pause before each timed prediction. Warmups run without pauses and the timer excludes the sleep. The reload check fails if any timed prediction creates a session. It is independent of speed and accuracy checks.
+
+For each NPU prediction, `timing_ms` splits elapsed time into session selection (including any reload), input preparation, the ONNX Runtime call, output validation and copying, and the remaining work (`other`). The remainder includes tokenization and the CPU decision head. The runtime call includes input and output transfers. The narrower `session_load_ms` counter overlaps selection and must only be counted once.
+
 Set `LAYA_NPU_SELECTED_HEAD=1` to evaluate a shorter final step in the FP32 CPU decision head. Laya reads the summary token at position zero and the option markers from the last Transformer layer. This setting computes those query rows while keeping all input keys and values available to attention. Upstream Laya still scores the options and formats its answers. The original full head is the default. Different FP32 kernel reduction orders can change the last digits, so run the fidelity qualification with the same setting. New qualification plans record the head choice, its code hash when enabled, and the resident-session limit.

@@ -111,6 +111,7 @@ class QNNEncoder(torch.nn.Module):
             "cpu_fallbacks": 0,
             "session_creations": 0,
             "session_load_ns": 0,
+            "encoder_timing_ns": {"selection": 0, "input": 0, "run": 0, "output": 0},
             "session_evictions": 0,
             "resident_session_limit": resident_limit,
             "bucket_calls": {},
@@ -319,8 +320,12 @@ class QNNEncoder(torch.nn.Module):
             lengths.append(length)
 
         with self._lock:
+            timing = self.stats["encoder_timing_ns"]
+            start = time.perf_counter_ns()
             session = self._get_session(bucket)
+            timing["selection"] += time.perf_counter_ns() - start
             for row, length in enumerate(lengths):
+                start = time.perf_counter_ns()
                 padded = torch.full((1, bucket), self.pad_token_id, dtype=torch.long)
                 padded[0, :length] = input_ids[row, :length]
                 embeds = self.tok_embeddings(padded).float().numpy()
@@ -332,14 +337,20 @@ class QNNEncoder(torch.nn.Module):
                 global_mask, local_mask = attention_masks(
                     bucket, length, self.local_radius, self.mask_penalty
                 )
-                result = session.run(None, {
+                feeds = {
                     "inputs_embeds": embeds,
                     "attn_mask": global_mask,
                     "sliding_mask": local_mask,
-                })[0]
+                }
+                prepared = time.perf_counter_ns()
+                result = session.run(None, feeds)[0]
+                returned = time.perf_counter_ns()
                 if result.shape != (1, bucket, self.hidden_size) or not np.isfinite(result).all():
                     raise RuntimeError(f"HTP returned invalid hidden states for bucket {bucket}")
                 output[row, :length] = torch.from_numpy(np.asarray(result[0, :length], dtype=np.float32))
+                timing["input"] += prepared - start
+                timing["run"] += returned - prepared
+                timing["output"] += time.perf_counter_ns() - returned
                 self.stats["npu_calls"] += 1
                 counts = self.stats["bucket_calls"]
                 counts[str(bucket)] = counts.get(str(bucket), 0) + 1

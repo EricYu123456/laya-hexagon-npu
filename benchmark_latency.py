@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import multiprocessing
 import os
 from pathlib import Path
@@ -50,6 +51,18 @@ def temperatures():
     return values
 
 
+def timing_breakdown(before, after, elapsed_ms):
+    """Return disjoint spans. Session creation time is already part of selection."""
+    if "encoder_timing_ns" not in after:
+        return {}
+    timings = {k: (v - before["encoder_timing_ns"][k]) / 1e6
+               for k, v in after["encoder_timing_ns"].items()}
+    timings["other"] = elapsed_ms - sum(timings.values())
+    if any(v < 0 for v in timings.values()):
+        raise ValueError("Inconsistent encoder timings")
+    return timings
+
+
 def worker(args, cases, backend, output):
     import resource
     import torch
@@ -68,6 +81,9 @@ def worker(args, cases, backend, output):
         state, questions = case["state"], case["questions"]
         row = records[case["id"]]
         before = accelerator_stats(agent)
+        pause = args.idle_seconds if not warmup else 0
+        if pause:
+            time.sleep(pause)
         begin = time.perf_counter_ns()
         result = agent.predict(state, questions)
         elapsed_ms = (time.perf_counter_ns() - begin) / 1e6
@@ -79,7 +95,7 @@ def worker(args, cases, backend, output):
             raise ValueError(f"Repeated inference changed output for {case['id']}")
         if result["usage"]["input_tokens"] != sum(rec["tokens"] for rec in row["tokens"].values()):
             raise ValueError(f"Reported token count differs for {case['id']}")
-        item = {"case": case["id"], "warmup": warmup, "elapsed_ms": elapsed_ms}
+        item = {"case": case["id"], "warmup": warmup, "elapsed_ms": elapsed_ms, "idle_seconds": pause}
         if backend == "npu":
             after = accelerator_stats(agent)
             bucket_counts = {k: v - before["bucket_calls"].get(k, 0)
@@ -88,6 +104,8 @@ def worker(args, cases, backend, output):
                     or after["npu_calls"] - before["npu_calls"] != len(questions) or after["cpu_fallbacks"]):
                 raise ValueError(f"Strict encoder execution not verified for {case['id']}")
             item.update(bucket_calls=bucket_counts, session_loads=after["session_creations"] - before["session_creations"])
+            if "encoder_timing_ns" in after:
+                item["timing_ms"] = timing_breakdown(before, after, elapsed_ms)
             if "session_load_ns" in after:
                 item["session_load_ms"] = (after["session_load_ns"] - before["session_load_ns"]) / 1e6
         if not warmup:
@@ -152,6 +170,10 @@ def main():
     parser.add_argument("--npu-module", help="Optional evaluation adapter (CPU always uses original Laya)")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--idle-seconds", type=float, default=0,
+                        help="Pause before each measured prediction on both backends, outside the timer")
+    parser.add_argument("--require-no-reloads", action="store_true",
+                        help="Exit nonzero if a measured request creates an NPU session after warmup")
     parser.add_argument("--pattern", choices=["steady", "alternating"], default="steady")
     parser.add_argument("--npu-first", action="store_true")
     parser.add_argument("--require-targets", action="store_true", help="Exit nonzero if any selected case misses its target")
@@ -159,6 +181,8 @@ def main():
                         help="Require 2x per case and matching decisions with TV below 0.01 on every question")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if not math.isfinite(args.idle_seconds) or args.idle_seconds < 0:
+        parser.error("Use a finite nonnegative idle interval")
     if args.output.exists() or args.repeats < 1 or args.threads < 1:
         parser.error("Use a fresh output file and positive threads and repeats")
     cases = load_plan(args.plan, args.cases)
@@ -175,7 +199,9 @@ def main():
                 raise RuntimeError(f"{backend} worker exited with {proc.exitcode}")
             runs[backend] = read_json(file)
         rows = compare(cases, runs["cpu"], runs["npu"])
+        loads = sum(r["session_loads"] for r in runs["npu"]["order"] if not r["warmup"])
         report = {"created_utc": datetime.now(timezone.utc).isoformat(), "pattern": args.pattern,
+                  "idle_seconds": args.idle_seconds, "measured_session_loads": loads,
                   "backend_order": order, "threads": args.threads, "interop_threads": 1, "repeats": args.repeats,
                   "harness_sha256": {name: sha256_file(ROOT / name) for name in
                                       ("benchmark_latency.py", "benchmark_fidelity.py", "benchmark_probes.py")},
@@ -188,7 +214,9 @@ def main():
     for row in rows:
         tv = row["fidelity"]["total_variation"]
         print(f"{row['id']}: {row['speedup']:.3f}x, mean TV {100*tv['mean']:.3f}%, maximum TV {100*tv['max']:.3f}%")
-    return int((args.require_targets and not report["all_selected_pass"])
+    print(f"NPU session loads during measured predictions: {loads}")
+    return int((args.require_no_reloads and loads > 0)
+               or (args.require_targets and not report["all_selected_pass"])
                or (args.require_every_question and not report["all_questions_and_speed_pass"]))
 
 

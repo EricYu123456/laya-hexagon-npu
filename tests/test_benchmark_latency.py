@@ -2,7 +2,7 @@ import copy
 from pathlib import Path
 import unittest
 
-from benchmark_latency import compare, load_plan
+from benchmark_latency import compare, load_plan, timing_breakdown
 
 
 class LatencyTests(unittest.TestCase):
@@ -17,6 +17,19 @@ class LatencyTests(unittest.TestCase):
         short_cases = load_plan(plan.with_name("pi-latency-short.json"), [])
         self.assertEqual(len(short_cases), 4)
         self.assertEqual(len(short_cases[-1]["questions"]["next"]["criteria"]), 1)
+        full_cycle = load_plan(plan.with_name("pi-latency-all.json"), [])
+        self.assertEqual(len(full_cycle), 7)
+        self.assertEqual(list(full_cycle[2]["questions"]), ["route"])
+
+    def test_timing_breakdown_excludes_duplicate_session_load_time(self):
+        before = {"encoder_timing_ns": {"selection": 1000, "input": 0, "run": 0, "output": 0}}
+        after = {"encoder_timing_ns": {"selection": 501000, "input": 250000, "run": 1000000, "output": 250000},
+                 "session_load_ns": 450000}
+        self.assertEqual(timing_breakdown(before, after, 3),
+                         {"selection": .5, "input": .25, "run": 1., "output": .25, "other": 1.})
+        self.assertEqual(timing_breakdown({}, {}, 0), {})
+        with self.assertRaisesRegex(ValueError, "timings"):
+            timing_breakdown(before, after, 1)
 
     def test_ratio_uses_medians_and_fidelity_gate_is_strict(self):
         q = {"type": "noul", "instructions": "Is it ready?"}
