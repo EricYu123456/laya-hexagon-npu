@@ -221,13 +221,17 @@ class QNNEncoder(torch.nn.Module):
         self.stats["session_load_ns"] += time.perf_counter_ns() - started
         return session
 
-    def _create_session(self, bucket, *, shared_path=None):
-        ort, qnn = _qnn_runtime()
-        provider_options = {
+    @staticmethod
+    def _provider_options(qnn):
+        return {
             "backend_path": qnn.get_qnn_htp_path(),
             "htp_arch": "68",
             "htp_performance_mode": "burst",
         }
+
+    def _create_session(self, bucket, *, shared_path=None, share_weights=False):
+        ort, qnn = _qnn_runtime()
+        provider_options = self._provider_options(qnn)
         if self.cache_enabled or bucket in self._correction_runtimes:
             fingerprint = self._backend_fingerprint(ort, qnn, provider_options)
             self.stats["backend_fingerprint"] = copy.deepcopy(fingerprint)
@@ -253,7 +257,7 @@ class QNNEncoder(torch.nn.Module):
             if cache_path.is_file():
                 try:
                     options = self._session_options(ort, devices, provider_options, cached_path=cache_path)
-                    if shared_path is not None:
+                    if share_weights:
                         options.add_session_config_entry("ep.share_ep_contexts", "1")
                     session = self._new_session(ort, cache_path, options, bucket)
                 except Exception as exc:

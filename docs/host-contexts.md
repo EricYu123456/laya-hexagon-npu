@@ -89,3 +89,23 @@ python benchmark_latency.py --pattern alternating --repeats 5 \
 The four shared sessions load together at agent startup and stay resident for the life of the agent. The fifth slot handles 768 and 1024 through the normal disk cache. To pin multiple disjoint groups, separate their directory paths with `:` on Linux. Allow one slot per shared graph plus at least one more if any graphs remain independent. Startup checks the deployment graph hashes, wrapper and binary hashes, verification receipt, HTP backend and runtime versions. Restart the process after a partial group load because QNN tracks the remaining graphs by name across sessions.
 
 The optional mapped checkpoint loader builds the model structure on PyTorch's metadata-only device and runs the pinned Laya compatibility checks. It keeps the original embedding table mapped from the checkpoint, converts only the token rows used by each request to FP32, and runs the decision layers in FP32. This saves memory for resident sessions. Measure both startup and steady-state memory with the actual checkpoint and context group.
+
+## Pin long graphs without compiling them again
+
+An embedded QNN cache entry puts its entire binary inside the ONNX file. Loading several such models can produce a large temporary memory peak. The `split` command copies the QNN bytes into a sibling file, then verifies three encoder probes against the original cache entry before publishing the directory. The original cache entry stays in place. Each long graph still has its own weights.
+
+Run this on the Pi after preparing the native entries and verifying the short group above. Each output directory must be new.
+
+```bash
+for width in 768 1024; do
+  python -m npu.shared_context split --bucket "$width" \
+    --manifest "$LAYA_NPU_MANIFEST" --model-dir models/multilingual \
+    --native-cache "$LAYA_NPU_CACHE_DIR" --output-dir ".work/split-$width" || break
+done
+export LAYA_NPU_SHARED_CONTEXT="$PWD/.work/short-group:$PWD/.work/split-768:$PWD/.work/split-1024"
+export LAYA_NPU_RESIDENT_SESSIONS=6
+export LAYA_NPU_MAPPED_CHECKPOINT=1
+export LAYA_NPU_SELECTED_HEAD=1
+```
+
+This configuration pays the loading cost at startup. Check `session_creations`, `session_evictions` and per-request `session_loads` in the latency report. With all six graphs pinned, expect six creations, zero evictions and zero loads during requests. The selected head is an independent opt-in optimization. Re-run whole-model comparisons when enabling it.

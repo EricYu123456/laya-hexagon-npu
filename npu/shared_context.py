@@ -31,11 +31,13 @@ def binary(buckets):
 
 def read_build(directory, hashes):
     report = json.loads((directory / "build.json").read_text(encoding="utf-8"))
-    if report.get("format") != 1 or report.get("target") != TARGET:
+    split = report.get("kind") == "split"
+    target = {"htp_arch": TARGET["htp_arch"]} if split else TARGET
+    if report.get("format") != 1 or report.get("target") != target:
         raise ValueError("Unsupported shared context format or HTP target")
     graphs = report.get("graph_sha256")
-    if not isinstance(graphs, dict) or len(graphs) < 2:
-        raise ValueError("A shared context requires at least two graph hashes")
+    if not isinstance(graphs, dict) or not graphs or (len(graphs) == 1) != split:
+        raise ValueError("Expected a single split graph or a group of at least two shared graphs")
     buckets = sorted(map(int, graphs))
     for bucket in buckets:
         if bucket not in hashes or graphs.get(str(bucket)) != hashes[bucket]:
@@ -161,7 +163,8 @@ def _open_group(adapter, directory, report):
         times = {}
         for bucket in buckets:
             start = time.perf_counter_ns()
-            adapter._shared_sessions[bucket] = adapter._create_session(bucket, shared_path=directory / wrapper(bucket))
+            adapter._shared_sessions[bucket] = adapter._create_session(
+                bucket, shared_path=directory / wrapper(bucket), share_weights=len(buckets) > 1)
             elapsed = time.perf_counter_ns() - start
             adapter.stats["session_load_ns"] += elapsed
             times[str(bucket)] = elapsed
@@ -214,6 +217,57 @@ def group_record(directory):
             "verification_sha256": sha256_file(receipt), "buckets": sorted(map(int, verified["graph_sha256"]))}
 
 
+def _split_embedded(context, stage, bucket):
+    """Move the embedded bytes to a sibling file without recompiling the graph."""
+    import onnx
+
+    model = onnx.load(context, load_external_data=False)
+    node, = model.graph.node
+    attrs = {a.name: a for a in node.attribute}
+    if (node.op_type != "EPContext" or attrs["source"].s.lower() not in (b"qnn", b"qnnexecutionprovider")
+            or attrs["embed_mode"].i != 1 or not attrs["ep_cache_context"].s):
+        raise ValueError("Expected an embedded QNN EPContext model")
+    name = binary([bucket])
+    (stage / name).write_bytes(attrs["ep_cache_context"].s)
+    attrs["ep_cache_context"].s = name.encode()
+    attrs["embed_mode"].i = 0
+    onnx.save(model, stage / wrapper(bucket))
+
+
+def split_native(manifest, model_dir, native_cache, bucket, output):
+    """Repack an existing native context and qualify it before publication."""
+    from laya_npu import QNNEncoder, _qnn_runtime
+    from npu.compile_contexts import _config_only_encoder
+
+    if output.exists():
+        raise FileExistsError(output)
+    paths, metadata = load_bucket_manifest(manifest)
+    if bucket not in paths:
+        raise ValueError(f"Bucket {bucket} is absent from the deployment manifest")
+    adapter = QNNEncoder(_config_only_encoder(model_dir), paths, metadata.get("mask_penalty", -100),
+                         cache_enabled=True, cache_dir=native_cache)
+    ort, qnn = _qnn_runtime()
+    provider = adapter._provider_options(qnn)
+    context = adapter._context_cache_path(bucket, ort, qnn, provider)
+    runtime = adapter._backend_fingerprint(ort, qnn, provider)
+    digest = sha256_file(context)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / "split"
+        stage.mkdir()
+        _split_embedded(context, stage, bucket)
+        if sha256_file(context) != digest:
+            raise ValueError("Embedded context changed while splitting its binary")
+        report = {"format": 1, "kind": "split", "target": {"htp_arch": provider["htp_arch"]},
+                  "onnxruntime": runtime["onnxruntime"], "onnxruntime_qnn": runtime["onnxruntime_qnn"],
+                  "native_context_sha256": digest, "graph_sha256": {str(bucket): adapter._graph_digest(bucket)},
+                  "files": {file.name: sha256_file(file) for file in stage.iterdir()}}
+        (stage / "build.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        result = verify(stage, manifest, model_dir, native_cache)
+        stage.rename(output)
+    return result
+
+
 def _check_probe_hashes(probes):
     for key, values in probes.items():
         expected = {str(n) for n in probe_lengths(int(key))}
@@ -250,14 +304,20 @@ def main():
     host = commands.add_parser("build")
     host.add_argument("--graphs", type=Path, nargs="+", required=True)
     host.add_argument("--output-dir", type=Path, required=True)
-    pi = commands.add_parser("verify")
-    pi.add_argument("--bundle", type=Path, required=True)
+    pi = argparse.ArgumentParser(add_help=False)
     pi.add_argument("--manifest", type=Path, required=True)
     pi.add_argument("--model-dir", type=Path, required=True)
     pi.add_argument("--native-cache", type=Path, required=True)
+    check = commands.add_parser("verify", parents=[pi])
+    check.add_argument("--bundle", type=Path, required=True)
+    split = commands.add_parser("split", parents=[pi])
+    split.add_argument("--bucket", type=int, required=True)
+    split.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "build":
         result = build(args.graphs, args.output_dir)
+    elif args.command == "split":
+        result = split_native(args.manifest, args.model_dir, args.native_cache, args.bucket, args.output_dir)
     else:
         result = verify(args.bundle, args.manifest, args.model_dir, args.native_cache)
     print(json.dumps(result, indent=2), flush=True)

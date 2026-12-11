@@ -13,7 +13,7 @@ import torch
 
 from laya_npu import QNNEncoder
 from npu.fidelity_runtime import qnn_backend_fingerprint
-from npu.shared_context import binary, load_verified, wrapper
+from npu.shared_context import _split_embedded, binary, load_verified, wrapper
 
 
 class TinyEncoder(torch.nn.Module):
@@ -174,6 +174,25 @@ class QNNContextCacheTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "encoder probe evidence"):
             load_verified(self.encoder(resident_limit=2), str(folder))
         self.assertFalse(self.ort.calls)
+
+    def test_split_preserves_binary_bytes_and_external_path(self):
+        import onnx
+        from onnx import helper
+
+        source = self.root / "cached.onnx"
+        contents = b"\0\xffQNN\x00weights"
+        node = helper.make_node("EPContext", ["input"], ["output"], domain="com.microsoft",
+                                source="QNNExecutionProvider", embed_mode=1, ep_cache_context=contents)
+        onnx.save(helper.make_model(helper.make_graph([node], "test", [], [])), source)
+        _split_embedded(source, self.root, 8)
+        self.assertEqual((self.root / binary([8])).read_bytes(), contents)
+        external = self.root / wrapper(8)
+        node, = onnx.load(external).graph.node
+        attrs = {item.name: item for item in node.attribute}
+        self.assertEqual(attrs["embed_mode"].i, 0)
+        self.assertEqual(attrs["ep_cache_context"].s.decode(), binary([8]))
+        with self.assertRaisesRegex(ValueError, "embedded"):
+            _split_embedded(external, self.root, 8)
 
     def test_alternating_buckets_can_reuse_resident_sessions(self):
         third = self.root / "third.onnx"
