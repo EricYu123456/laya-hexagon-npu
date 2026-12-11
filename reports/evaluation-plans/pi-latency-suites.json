@@ -1,0 +1,11 @@
+[
+  {"id": "banking77-card8", "file": "../qualification-2026-10-03/banking77-card8-suite.json", "index": 187},
+  {"id": "clinc150-domain10", "file": "../qualification-2026-10-03/clinc150-domain10-suite.json", "index": 74},
+  {"id": "legacy", "file": "../qualification-2026-10-03/legacy-suite.json", "index": 6},
+  {"id": "long-input", "file": "../qualification-2026-10-03/long-input-suite.json", "index": 12},
+  {"id": "massive-en-US", "file": "../qualification-2026-10-03/massive-en-US-suite.json", "index": 173},
+  {"id": "massive-zh-CN", "file": "../qualification-2026-10-03/massive-zh-CN-suite.json", "index": 111},
+  {"id": "massive-zh-TW", "file": "../qualification-2026-10-03/massive-zh-TW-suite.json", "index": 158},
+  {"id": "supplementary-development", "file": "../qualification-2026-10-03/supplementary-development-suite.json", "index": 2},
+  {"id": "typed-decisions-full", "file": "../qualification-2026-10-03/typed-decisions-full-suite.json", "index": 329}
+]

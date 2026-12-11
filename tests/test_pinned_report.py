@@ -1,12 +1,13 @@
 """Recompute the published six-session comparison without QNN or model weights."""
 from collections import Counter
+import copy
 import gzip
 import json
 from pathlib import Path
 import unittest
 
 from benchmark_fidelity import sha256_file
-from benchmark_latency import compare, load_plan
+from benchmark_latency import check_pinned_settings, compare, load_pinned_settings, load_plan
 from benchmark_probes import expected_bucket_calls
 
 
@@ -82,3 +83,24 @@ class PinnedReportTests(unittest.TestCase):
                 self.assertEqual(len(evidence["probes"][str(width)]), 3)
             covered.extend(widths)
         self.assertEqual(sorted(covered), assets["supported_buckets"])
+
+    def test_reproduction_requires_the_pinned_deployment_and_matching_flags(self):
+        expected = load_pinned_settings(PINNED / "six-mixed-v4.json.gz")
+        assets = copy.deepcopy(self.npu["assets"])
+        counters = self.npu["counters"]
+        assets["shared_contexts"][0]["directory"] = "/other/board"
+        check_pinned_settings(assets, counters, expected)
+        for key in ("selected_head", "mapped_checkpoint", "per_question"):
+            with self.assertRaisesRegex(ValueError, key):
+                check_pinned_settings({**assets, key: not assets.get(key)}, counters, expected)
+        for key in ("manifest_canonical_sha256", "checkpoint_sha256"):
+            with self.assertRaisesRegex(ValueError, key):
+                check_pinned_settings({**assets, key: "changed"}, counters, expected)
+        for key, value in [("session_creations", 5), ("resident_session_limit", 1), ("session_evictions", 1)]:
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                check_pinned_settings(assets, {**counters, key: value}, expected)
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            check_pinned_settings({**assets, "shared_contexts": []}, counters, expected)
+        assets["shared_contexts"][0]["verification_sha256"] = "changed"
+        with self.assertRaisesRegex(ValueError, "shared_contexts"):
+            check_pinned_settings(assets, counters, expected)

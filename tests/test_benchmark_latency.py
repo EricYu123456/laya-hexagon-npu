@@ -1,6 +1,8 @@
 import copy
 from collections import Counter
+import hashlib
 from itertools import product
+import json
 from pathlib import Path
 import unittest
 
@@ -28,9 +30,30 @@ class LatencyTests(unittest.TestCase):
     def test_transition_cycles_cover_every_ordered_pair_once_per_repeat(self):
         for size in (2, 3, 4, 6, 9):
             cases = list(range(size))
-            order = [cases[-1]] + list(transition_cycle(cases)) * 3
+            order = [cases[-1]]
+            for repetition in range(3):
+                cycle = list(transition_cycle(cases, repetition))
+                self.assertEqual(cycle[-1], cases[-1])
+                self.assertEqual(cycle, list(transition_cycle(cases, repetition)))
+                order.extend(cycle)
             pairs = Counter(zip(order, order[1:]))
             self.assertEqual(pairs, {p: 3 for p in product(cases, repeat=2)})
+        self.assertNotEqual(list(transition_cycle(cases, 0)), list(transition_cycle(cases, 1)))
+
+    def test_suite_latency_plan_samples_by_index_without_looking_at_timings(self):
+        plan = Path(__file__).resolve().parents[1] / "reports/evaluation-plans/pi-latency-suites.json"
+        cases = load_plan(plan, [])
+        self.assertEqual(len(cases), 9)
+        excluded = {"typed-decisions-full": {i for i in range(400) if i % 25 < 2},
+                    "massive-zh-TW": {0}, "long-input": {0}, "banking77-card8": {48}}
+        for case, item in zip(cases, json.loads(plan.read_text(encoding="utf-8"))):
+            name = case["id"]
+            self.assertEqual(item["file"], f"../qualification-2026-10-03/{name}-suite.json")
+            source = json.loads((plan.parent / item["file"]).read_text(encoding="utf-8"))
+            eligible = (i for i in range(len(source)) if i not in excluded.get(name, set()))
+            index = min(eligible, key=lambda i: hashlib.sha256(f"2026-12-12/{name}/{i}".encode()).digest())
+            self.assertEqual(item["index"], index)
+            self.assertEqual(case["questions"], source[index]["questions"])
 
     def test_transitions_compare_to_same_destination_and_count_reloads(self):
         cases = ["small", "large"]

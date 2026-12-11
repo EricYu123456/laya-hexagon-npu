@@ -1,11 +1,13 @@
 """Measure complete Laya predictions on the same board using both backends."""
 import argparse
 from datetime import datetime, timezone
+import gzip
 import json
 import math
 import multiprocessing
 import os
 from pathlib import Path
+import random
 import statistics
 import tempfile
 import time
@@ -19,6 +21,39 @@ from benchmark_probes import expected_bucket_calls, validate_suite
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def pinned_settings(assets, counters):
+    """Identify a fully resident deployment independently of its bundle paths."""
+    buckets = assets["supported_buckets"]
+    groups = [{k: g[k] for k in ("buckets", "build_sha256", "verification_sha256")}
+              for g in assets.get("shared_contexts", [])]
+    if (not buckets or sorted(b for g in groups for b in g["buckets"]) != sorted(buckets)
+            or counters["session_creations"] != len(buckets) or counters["session_evictions"] != 0
+            or counters["resident_session_limit"] < len(buckets)):
+        raise ValueError("Expected every bucket to be pinned at startup with no evictions")
+    return {
+        "manifest_canonical_sha256": assets["manifest_canonical_sha256"],
+        "checkpoint_sha256": assets["checkpoint_sha256"],
+        "models": {str(b): assets["models"][str(b)]["sha256"] for b in buckets},
+        "shared_contexts": groups,
+        "resident_session_limit": counters["resident_session_limit"],
+        **{flag: assets.get(flag, False) for flag in ("mapped_checkpoint", "selected_head", "per_question")},
+    }
+
+
+def check_pinned_settings(assets, counters, expected):
+    actual = pinned_settings(assets, counters)
+    differences = [field for field, value in actual.items() if value != expected[field]]
+    if differences:
+        raise ValueError("Pinned NPU configuration differs from reference: " + ", ".join(differences))
+
+
+def load_pinned_settings(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as stream:
+        npu = json.load(stream)["measurements"]["npu"]
+    return pinned_settings(npu["assets"], npu["counters"])
 
 
 def load_plan(path, selection):
@@ -63,15 +98,25 @@ def timing_breakdown(before, after, elapsed_ms):
     return timings
 
 
-def transition_cycle(cases):
+def transition_cycle(cases, repetition=0):
     """Visit each ordered pair once, starting after a warmup ending in cases[-1]."""
-    # Concatenate singleton and two-letter Lyndon words in lexical order
-    # to form an order-two de Bruijn cycle. The last case closes the loop.
-    for i, source in enumerate(cases):
-        yield source
-        for target in cases[i + 1:]:
-            yield source
-            yield target
+    # Traverse the complete directed graph, including self-loops. Shuffle
+    # outgoing edges separately each round, identically in both processes.
+    rng = random.Random(repetition)
+    edges = [list(range(len(cases))) for _ in cases]
+    for destinations in edges:
+        rng.shuffle(destinations)
+    stack = [len(cases) - 1]
+    reverse_path = []
+    while stack:
+        destinations = edges[stack[-1]]
+        if destinations:
+            stack.append(destinations.pop())
+        else:
+            reverse_path.append(stack.pop())
+    reverse_path.pop()  # The previous round or warmup already supplied the source.
+    for index in reversed(reverse_path):
+        yield cases[index]
 
 
 def transition_buckets(warmup):
@@ -132,6 +177,8 @@ def worker(args, cases, backend, output):
     order = []
     assets = agent.fidelity_metadata() if backend == "npu" else {}
     buckets = assets.get("supported_buckets", [])
+    if backend == "npu" and args.expect_pinned:
+        check_pinned_settings(assets, accelerator_stats(agent), args.expect_pinned)
 
     def predict(case, warmup):
         state, questions = case["state"], case["questions"]
@@ -181,8 +228,9 @@ def worker(args, cases, backend, output):
             transition_buckets(order)
             if any("timing_ms" not in item for item in order):
                 raise ValueError("Transition measurements require encoder stage timing")
-        for _ in range(args.repeats):
-            for case in transition_cycle(cases) if args.pattern == "transitions" else cases:
+        for repetition in range(args.repeats):
+            sequence = transition_cycle(cases, repetition) if args.pattern == "transitions" else cases
+            for case in sequence:
                 predict(case, warmup=False)
     report = {"load_seconds": load_seconds, "records": records, "order": order, "runtime": runtime_info(),
               "module": module.__name__, "module_sha256": sha256_file(module.__file__),
@@ -192,6 +240,8 @@ def worker(args, cases, backend, output):
               "cpu_affinity": sorted(os.sched_getaffinity(0))}
     if backend == "npu":
         report.update(assets=candidate_assets(agent), counters=accelerator_stats(agent))
+        if args.expect_pinned:
+            check_pinned_settings(report["assets"], report["counters"], args.expect_pinned)
     output.write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
 
 
@@ -234,8 +284,10 @@ def main():
                         help="Pause before each measured prediction on both backends, outside the timer")
     parser.add_argument("--require-no-reloads", action="store_true",
                         help="Exit nonzero if a measured request creates an NPU session after warmup")
+    parser.add_argument("--expect-pinned", type=Path, metavar="REPORT",
+                        help="Require the same pinned graphs, receipts and runtime flags as a prior JSON or JSON.gz run")
     parser.add_argument("--pattern", choices=["steady", "alternating", "transitions"], default="steady",
-                        help="Use transitions to measure every ordered pair of distinct fixtures, including self-pairs")
+                        help="Use transitions to measure every ordered pair of fixtures, including self-pairs")
     parser.add_argument("--npu-first", action="store_true")
     parser.add_argument("--require-targets", action="store_true", help="Exit nonzero if any selected case misses its target")
     parser.add_argument("--require-every-question", action="store_true",
@@ -247,6 +299,8 @@ def main():
     if args.output.exists() or args.repeats < 1 or args.threads < 1:
         parser.error("Use a fresh output file and positive threads and repeats")
     cases = load_plan(args.plan, args.cases)
+    if args.expect_pinned:
+        args.expect_pinned = load_pinned_settings(args.expect_pinned)
     if args.pattern == "transitions" and len(cases) < 2:
         parser.error("Transitions require at least two cases")
     order = ["npu", "cpu"] if args.npu_first else ["cpu", "npu"]
@@ -273,6 +327,8 @@ def main():
                   "measurements": runs}
         if args.pattern == "transitions":
             report["transitions"] = transition_summary(runs["npu"], args.repeats)
+        if args.expect_pinned:
+            report["expected_pinned_settings_sha256"] = json_hash(args.expect_pinned)
         staged = Path(tmp) / "comparison.json"
         staged.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         os.link(staged, args.output)

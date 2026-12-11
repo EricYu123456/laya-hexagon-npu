@@ -46,7 +46,7 @@ Use the [six-length candidate](../short-input-2026-12-12/) and [prepare the resi
 ```bash
 taskset -c 4-7 python benchmark_latency.py --npu-first --repeats 5 \
   --plan reports/evaluation-plans/pi-latency-all.json --pattern alternating \
-  --output .work/pinned.json
+  --require-no-reloads --output .work/pinned.json
 ```
 
 The [raw report](six-mixed-v4.json.gz) was measured with the runtime and harness in commit `daf2013`. The portable plan uses relative paths to the same fixtures. The [short group](../switch-2026-12-12/verification.json) shares its weights. The [768](split-768/verification.json) and [1024](split-1024/verification.json) graphs each use a separate binary extracted from an existing native context. Verification compared three encoder outputs per graph to independent sessions in a separate process. See [checksums](SHA256SUMS) for the evidence files. The benchmark covers a fixed set of requests. It cannot establish a per-answer accuracy bound on other inputs.

@@ -122,7 +122,23 @@ taskset -c 4-7 python benchmark_latency.py --pattern transitions --repeats 3 \
 
 Each case uses one question and a distinct graph in the six-length configuration. After warmup, each backend executes all 36 ordered pairs three times, including six same-graph pairs per round. The prior request doubles as the source of the next pair. Both backends see the same sequence. With other graph sets, use `--cases` or supply a plan with one case per length of interest.
 
+The harness shuffles the transitions in each round using the zero-based round index as its seed. The same-graph samples represent immediate repetition within a mixed workload. Use a separate `--pattern steady` run to measure sustained repetition.
+
+For a regression test against the exact same artifacts, add `--expect-pinned .work/transitions.json` to a second run with a fresh output path. This accepts a prior latency report in JSON or gzip format. It checks the canonical manifest, checkpoint and graph hashes, group order and verification receipts, resident limit, mapped checkpoint, selected head and per-question routing. All graphs must already be resident before warmup and stay resident through the final prediction. An independently rebuilt group may have a different receipt or binary hash. Verify the new group and record a fresh baseline in that case.
+
 In `transitions`, `delta_vs_same_bucket_ms` subtracts the median time for repeating the destination from the median time for reaching it from the specified source. For example, compare 1024 → 64 with 64 → 64. This controls for how much work the destination itself requires. Small negative differences are possible with timing noise. The report also records session creations during each pair, time to select the session, and time inside the encoder runtime. Selection includes any time spent loading sessions. Use the raw samples and more repeats when the differences are small.
+
+## Compare length sets on a second workload
+
+The original seven speed cases informed the choice of experimental graph lengths. Run this additional plan before drawing conclusions from those cases alone.
+
+```bash
+taskset -c 4-7 python benchmark_latency.py --pattern alternating --repeats 3 \
+  --plan reports/evaluation-plans/pi-latency-suites.json --npu-first \
+  --require-no-reloads --output .work/suites-latency.json
+```
+
+This plan takes one complete request from each historical suite. It excludes the original speed fixtures and the typed calibration and development rows. Among the remaining zero-based indices it chooses the smallest SHA256 of `2026-12-12/<suite>/<index>` in UTF-8. The sampling test checks the selection independently of timings and answer differences. The underlying suites have been used in development. Nine requests only provide a cross-check and cannot describe a production traffic distribution.
 
 ## Compare a shared graph to a standalone host build
 
