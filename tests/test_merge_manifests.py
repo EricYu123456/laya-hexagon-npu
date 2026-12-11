@@ -50,6 +50,17 @@ class MergeManifestTests(unittest.TestCase):
             merge_manifests([first, first], self.root / "bad.json")
         self.assertFalse((self.root / "bad.json").exists())
 
+    def test_short_bucket_provenance_survives_two_merges(self):
+        short = self.source(64, corrected=True)
+        info = json.loads(short.read_text())
+        origin = {"source_length": 768, "source_sha256": "a" * 64, "shape_witness_sha256": "b" * 64}
+        info["experimental_shape_derivation"] = origin
+        short.write_text(json.dumps(info))
+        first = self.root / "first.json"
+        merge_manifests([short, self.source(768, corrected=True)], first)
+        merged = merge_manifests([first, self.source(1024, corrected=True)], self.root / "second.json")
+        self.assertEqual(merged["shape_derivations"], {"64": origin})
+
     def test_rejects_changed_model_and_correction(self):
         source = self.source(768, corrected=True)
         value = json.loads(source.read_text())

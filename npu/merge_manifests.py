@@ -15,7 +15,8 @@ def merge_manifests(manifest_paths, output):
         raise ValueError("At least one source manifest is required")
     merged = None
     correction_backend = {}
-    bucket_keys = {"buckets", "model_sha256", "htp_conv_offset_correction"}
+    bucket_keys = {"buckets", "model_sha256", "htp_conv_offset_correction",
+                   "experimental_shape_derivation", "shape_derivations"}
     for source in manifest_paths:
         paths, metadata = load_bucket_manifest(source)
         policy = {key: value for key, value in metadata.items() if key not in bucket_keys}
@@ -24,6 +25,13 @@ def merge_manifests(manifest_paths, output):
         elif policy != {key: value for key, value in merged.items() if key not in bucket_keys}:
             raise ValueError("Source manifests have different checkpoint or inference policies")
         corrections = metadata.get("htp_conv_offset_correction", {})
+        derivations = metadata.get("shape_derivations", {})
+        if "experimental_shape_derivation" in metadata:
+            if len(paths) != 1 or "shape_derivations" in metadata:
+                raise ValueError("Ambiguous shape derivation for source manifest")
+            derivations = {str(next(iter(paths))): metadata["experimental_shape_derivation"]}
+        if not isinstance(derivations, dict) or set(derivations) - {str(bucket) for bucket in paths}:
+            raise ValueError("Shape derivations must map source buckets to provenance")
         if set(corrections) - {str(bucket) for bucket in paths}:
             raise ValueError("Correction metadata contains unknown buckets")
         for bucket, path in paths.items():
@@ -47,6 +55,8 @@ def merge_manifests(manifest_paths, output):
                 filename = str(path)
             merged["buckets"][key] = filename
             merged["model_sha256"][key] = digest
+            if key in derivations:
+                merged.setdefault("shape_derivations", {})[key] = derivations[key]
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
         json.dump(merged, stream, indent=2, allow_nan=False)

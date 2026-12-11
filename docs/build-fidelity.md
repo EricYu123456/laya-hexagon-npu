@@ -202,3 +202,41 @@ requirements than cached inference.
 See [the evaluation method](fidelity-method.md) for the original input contract,
 frozen dataset splits, and held-out validation. External adapted datasets have a
 separate [reproduction guide](../reports/external-2026-09-29/README.md).
+
+## Short-sequence experiments
+
+The default service retains its qualified 768- and 1024-token graphs. A request containing 166 tokens currently runs in the 768-token graph. A smaller static graph can eliminate some of that padding. The shortest supported graph that fits **all questions in the request** is selected. The tokenizer and its original sequence and question budgets stay the same.
+
+### Derive an uncorrected graph in WSL
+
+Use the x86 build environment described above and the two **uncorrected** October precision exports. `npu.derive_short_bucket` verifies their SHA256 digests. It slices the 768 export's rotary-position tables, resizes its normalization constants, and adjusts the sequence dimensions identified by comparing the 768 and 1024 exports. This comparison distinguishes the sequence dimension from the hidden width of 768. Weights and quantization ranges come from the 768 export.
+
+```bash
+python -m npu.derive_short_bucket \
+  --source-manifest .work/features32_precision16_768/manifest.json \
+  --witness .work/features32_precision16_1024/backbone_1024_a16w8.onnx \
+  --length 64 --output-dir .work/short64
+```
+
+With `--length 128`, the resulting graph has SHA256 `6a873d32cff1226cdb15594b9513bf8a3ea745f7f58fe83eab8fe26f78cb1bac`. It reproduces the archived experimental 128 graph byte for byte. This identifies the export. Fidelity and latency require separate measurements on the board.
+
+### Calibrate and combine on the Pi
+
+Copy the generated directory to the same relative path on the Pi. From the project root, activate the virtual environment and load `npu/env.sh`. Run the zero-input hardware calibration for the new shape, then merge its corrected manifest with the installed long-input manifest in a separate experiment directory.
+
+```bash
+src=.work/short64
+run=.work/evaluate-short64
+python -m npu.calibrate_conv_offsets prepare --source "$src/backbone_64_a16w8.onnx" --out "$run/probes"
+python -m npu.calibrate_conv_offsets run --out "$run/probes"
+python -m npu.calibrate_conv_offsets apply --source "$src/backbone_64_a16w8.onnx" \
+  --source-manifest "$src/manifest.json" --out "$run/probes" \
+  --target "$run/corrected/backbone_64_a16w8.onnx"
+python -m npu.merge_manifests --output "$run/manifest.json" \
+  "$run/corrected/manifest.json" npu/fidelity/manifest.json
+export LAYA_NPU_MANIFEST="$PWD/$run/manifest.json"
+export LAYA_NPU_CACHE_DIR="$PWD/$run/cache"
+python npu/compile_contexts.py --manifest "$LAYA_NPU_MANIFEST" --verify-reload
+```
+
+The merged manifest binds each graph to its checksum, the calibration backend, and its shape provenance when available. Use a prepared cache matching the graph set. A new empty cache requires compiling every included graph and the long graph may need temporary swap as described in the deployment guide.
