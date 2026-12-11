@@ -10,5 +10,11 @@
     "max": 1059,
     "oom": 0,
     "oom_kill": 0
+  },
+  "v4-qualify": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 631,
+    "oom": 0,
+    "oom_kill": 0
   }
 }

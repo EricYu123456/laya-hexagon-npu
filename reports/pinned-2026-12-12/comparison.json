@@ -1,0 +1,102 @@
+{
+  "requests": 1593,
+  "decisions": 3263,
+  "requests_with_different_output_from_deployed_npu": 5,
+  "decision_mismatches_from_native_cpu": 15,
+  "questions_outside_one_percent": 424,
+  "mean_total_variation": 0.004890811995204781,
+  "max_total_variation": 0.10159999999999991,
+  "npu_calls": 3263,
+  "cpu_encoder_fallbacks": 0,
+  "bucket_calls": {
+    "64": 19,
+    "192": 1402,
+    "256": 308,
+    "384": 870,
+    "768": 580,
+    "1024": 84
+  },
+  "suites": {
+    "typed-decisions-full": {
+      "requests": 400,
+      "decisions": 2000,
+      "requests_with_different_output_from_deployed_npu": 5,
+      "decision_mismatches_from_native_cpu": 12,
+      "questions_outside_one_percent": 232,
+      "mean_total_variation": 0.004885890732741662,
+      "max_total_variation": 0.10159999999999991
+    },
+    "supplementary-development": {
+      "requests": 10,
+      "decisions": 15,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 0,
+      "questions_outside_one_percent": 0,
+      "mean_total_variation": 0.002204781293514475,
+      "max_total_variation": 0.009532873287328686
+    },
+    "long-input": {
+      "requests": 16,
+      "decisions": 80,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 0,
+      "questions_outside_one_percent": 7,
+      "mean_total_variation": 0.004848238661569882,
+      "max_total_variation": 0.05495010501050102
+    },
+    "banking77-card8": {
+      "requests": 320,
+      "decisions": 320,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 1,
+      "questions_outside_one_percent": 47,
+      "mean_total_variation": 0.004265218989731905,
+      "max_total_variation": 0.06639999999999996
+    },
+    "clinc150-domain10": {
+      "requests": 300,
+      "decisions": 300,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 1,
+      "questions_outside_one_percent": 54,
+      "mean_total_variation": 0.006222123577491145,
+      "max_total_variation": 0.07150715071507156
+    },
+    "massive-en-US": {
+      "requests": 180,
+      "decisions": 180,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 0,
+      "questions_outside_one_percent": 22,
+      "mean_total_variation": 0.004107587165113963,
+      "max_total_variation": 0.023900000000000036
+    },
+    "massive-zh-TW": {
+      "requests": 180,
+      "decisions": 180,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 1,
+      "questions_outside_one_percent": 32,
+      "mean_total_variation": 0.005205364319510112,
+      "max_total_variation": 0.05421084216843361
+    },
+    "massive-zh-CN": {
+      "requests": 180,
+      "decisions": 180,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 0,
+      "questions_outside_one_percent": 30,
+      "mean_total_variation": 0.004674840972748369,
+      "max_total_variation": 0.029330536946305375
+    },
+    "legacy": {
+      "requests": 7,
+      "decisions": 8,
+      "requests_with_different_output_from_deployed_npu": 0,
+      "decision_mismatches_from_native_cpu": 0,
+      "questions_outside_one_percent": 0,
+      "mean_total_variation": 0.0020871837816218448,
+      "max_total_variation": 0.00869999999999993
+    }
+  }
+}

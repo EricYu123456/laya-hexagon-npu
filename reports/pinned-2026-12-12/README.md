@@ -14,6 +14,25 @@
 
 Times are medians of five complete `agent.predict` calls per input after a warmup cycle. Each cycle includes 20 individual questions. All decisions matched native Laya, but six questions had total variation (TV) of at least 1%. TV measures how much probability mass would have to move to match the original answer distribution. Passing requires a matching decision and strictly less than 1% TV on **each question**, plus at least 2× CPU speedup per request.
 
+## All nine historical suites
+
+The [hardware qualification](qualification.tar.gz) covers 1,593 requests and 3,263 questions using the same runtime settings. Each suite ran in a new process. All nine processes loaded six sessions and recorded zero evictions and zero CPU encoder fallbacks. The qualification job reached the 4 GiB cgroup limit without an out-of-memory kill.
+
+Against native Laya, **15 decisions differed**. Mean TV was 0.4891% and the largest TV was 10.16%. Each suite and required subset passed the original 1% tests for decision mismatch rate and mean TV. **424 questions** failed the stronger requirement of a matching decision and TV strictly below 1%. These historical cases have been used in development and cannot establish performance on unseen data.
+
+Only five of the 1,593 responses differed from the previously deployed NPU results. All changes were numeric, with a maximum absolute change of 0.0001 in an output field. The [comparison by suite](comparison.json) shows the counts against both baselines. To recompute the published results in a Linux CPU test environment, start at the repository root.
+
+```bash
+report=reports/pinned-2026-12-12
+(cd "$report" && sha256sum -c SHA256SUMS)
+out=$(mktemp -d)
+tar -xzf "$report/qualification.tar.gz" -C "$out"
+python qualify_one_percent.py audit --output-dir "$out"
+python reports/short-input-2026-12-12/compare.py reports/qualification-2026-10-03 "$out"
+```
+
+The frozen plan contains hashes of the ten source files used for inference and validation. All match commit `daf2013`.
+
 ## What the switch costs
 
 The NPU agent took 23.32 seconds to load, including graph verification and session initialization. The four short sessions together took 2.16 seconds to open. The two long sessions took 2.18 and 2.89 seconds. All 42 calls including warmup recorded zero new session loads. Normal session lookup and encoder execution remain part of the measured call time.
