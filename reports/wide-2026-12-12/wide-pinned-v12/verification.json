@@ -1,0 +1,45 @@
+{
+  "backend": {
+    "backend_sha256": "2d036a256fd3d900500056d410507017527b7ddfb3599f89e1be2f27c71a7182",
+    "htp_arch": 68,
+    "onnxruntime": "1.30.0",
+    "onnxruntime_qnn": "2.5.0",
+    "skel_sha256": "23257c721411da2d758a4757c80a14999acfebdec30916c1e7330f85c7b77d85",
+    "stub_sha256": "737b5bb0c1f51fef665c41f35fecae713ca8d2456a45c229b2cef7c299f4db23"
+  },
+  "build_sha256": "2410b7805dc9ffdd65c8aaff0b667b22f7c4124c52ce9ae8a4eb5040d0817695",
+  "graph_sha256": {
+    "1024": "85ce822364a7645a450c0925e5e6ead066edeac8e298d14e22caf31575938843",
+    "352": "fe9fdcabfb48d317ab798047c3f8aa8c848cfe0a66ce52e2f6c28f26e6ef33f8",
+    "448": "287968cd96e437eca6260a39edf04eb07840dbf3b6383c5ee256a1834b1f87fe",
+    "640": "c1b0395ae00a36555e4f2dbd325ab1612f98d7671089248ceadf9061187906b2"
+  },
+  "host_references": {
+    "448": {
+      "build_sha256": "bbe591d721473ad5de1d294328d9b46484280991def377f31bfd92ae598a5c7f",
+      "context_sha256": "af75b2afd670c0d8285ba010fa3bdd1b35344aeadf88d7a04d25352ead45037c"
+    }
+  },
+  "probes": {
+    "1024": {
+      "1": "fc06519adb3bc3d3bc5101f7cdd645c9aea78ed7f9b935c07b5bca2c5f8b8636",
+      "1024": "967e176f091c6ae0b788e581586928a9b92703ad661cd93e9db3c796f54e1aa7",
+      "682": "962e3f95ffee9f2b7546ff4a04d504a4b62ebfeac08359b524ad6bc8ce701554"
+    },
+    "352": {
+      "1": "dc583f649200a5e8f3f7a75ddfda1200f9061af994a79fd57500e39517b438ff",
+      "234": "f54c18bfac97420bfa41b934ec220fa0194b66a3149f160877461d785d221d8f",
+      "352": "c45bbbf8c43dbf053fe8f0f30420281590f5fb4a77687d199f4794d60c977ab6"
+    },
+    "448": {
+      "1": "b5a178cc7c0b9b9fc0da745021fa12f37d80ba8d0fe2d1ae891d1c8e3a37b051",
+      "298": "20ccff5b54ef5822f821733c44f6177206c76b79af68f69939a6d1020efacfca",
+      "448": "4ac0155a6c43aeb4fcd649528fca1e10b9cbbb0a7a6aa2a96647cd627cbaaa7a"
+    },
+    "640": {
+      "1": "d8fbe615ec3f0b013a194b9a2cb2a3553611a76d220cd8da97aa8c93d3e575ab",
+      "426": "c6dc46df8855e209dfd6fc78882f9eecf3fa303b31fae8e84fddc7c7f39854d8",
+      "640": "07e60c59e7d56b09eb57fae12ab9e858467da7e009dc71870c305ccae40ddf11"
+    }
+  }
+}

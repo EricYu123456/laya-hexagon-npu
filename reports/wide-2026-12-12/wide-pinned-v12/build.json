@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "target": {
+    "htp_arch": "68",
+    "soc_model": "35",
+    "vtcm_mb": "2"
+  },
+  "onnxruntime": "1.30.0",
+  "onnxruntime_qnn": "2.5.0",
+  "host_backend_sha256": "c45a025c3b2e2e23c95d7592fe66fbfde70ce207c2f1985308f918a3763aa5e2",
+  "graph_sha256": {
+    "352": "fe9fdcabfb48d317ab798047c3f8aa8c848cfe0a66ce52e2f6c28f26e6ef33f8",
+    "448": "287968cd96e437eca6260a39edf04eb07840dbf3b6383c5ee256a1834b1f87fe",
+    "640": "c1b0395ae00a36555e4f2dbd325ab1612f98d7671089248ceadf9061187906b2",
+    "1024": "85ce822364a7645a450c0925e5e6ead066edeac8e298d14e22caf31575938843"
+  },
+  "files": {
+    "backbone_1024_a16w8-ctx.onnx": "71b3cb948f2d5bcb842bdcc5038007c756128d52418b003d99cf0e54bcd931fd",
+    "backbone_352_a16w8-ctx.onnx": "a76db86abace6ef70bd4f5ee0854730efb0a0e93d5239bbe3bd4e68eb5d61db4",
+    "backbone_352_a16w8-ctx_qnn.bin": "9bdcc5de39cbe2b27ec424df3d53256a10ab337af8a10d3ff0ff7a6b652e1adf",
+    "backbone_448_a16w8-ctx.onnx": "1d7127b38e411a69999b043d5e12b6ff347c2d5c296c3879283d2f29bfa0af4f",
+    "backbone_640_a16w8-ctx.onnx": "93db7fecd7dad0679641103dc01a3de2a2bf02df1696565bf925d78bb6d0f371"
+  }
+}

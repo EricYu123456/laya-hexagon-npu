@@ -1,0 +1,14 @@
+{
+  "p12-medium-only": {
+    "cgroup_peak_bytes": 4100988928,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "p12-probe": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 3692,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

@@ -1,7 +1,9 @@
 """Replay the Rubik Pi ten-session measurements with the standard library and NumPy."""
+import hashlib
 import json
 from pathlib import Path
 from statistics import median
+import tarfile
 import unittest
 
 from audit_pinned import audit, read_report, selection_times, trace_summary
@@ -11,6 +13,7 @@ from npu.plan_buckets import plan
 from npu.profile_buckets import encoder_costs, read_profile, summarize
 from reports.compare_answers import compare, records
 from summarize_external import numeric_equal
+from verify_service import session_counters
 
 
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
@@ -54,6 +57,33 @@ class ResidentReportTests(unittest.TestCase):
         self.assertEqual(sum(m["decision_mismatch"] for m in changes), 1)
         self.assertLess(max(m["total_variation"] for m in changes), 0.000273)
         self.assertEqual(sum(not below_one_percent(m["total_variation"]) for m in native), 416)
+
+    def test_live_http_responses_and_counters_match_the_qualified_configuration(self):
+        report = read_report(DATA / "p19-http.json.gz")
+        self.assertTrue(report["passed"] and report["no_reloads_verified"])
+        self.assertTrue(report["long_short_transition_verified"])
+        before, after = report["health_before"], report["health_after"]
+        settings = load_pinned_settings(MIXED)
+        for snapshot in (before, after):
+            for key in ("routing_buckets", "arm_head_sha256", "per_question", "sustained"):
+                self.assertEqual(snapshot[key], settings[key])
+            self.assertEqual((snapshot["session_creations"], snapshot["session_evictions"]), (10, 0))
+            self.assertEqual(snapshot["cpu_fallbacks"], 0)
+        self.assertEqual(session_counters(before), session_counters(after))
+        self.assertEqual(after["npu_calls"] - before["npu_calls"], 15)
+        self.assertEqual(len(report["invalid_requests"]), 5)
+        for rejected in report["invalid_requests"]:
+            self.assertEqual((rejected["http_status"], rejected["accelerator_delta"]["npu_calls"]), (422, 0))
+        with tarfile.open(DATA / "qualification.tar.gz", "r:gz") as archive:
+            raw = archive.extractfile("supplementary-development-npu.json").read()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), report["expected_npu_sha256"])
+        self.assertEqual(len(report["records"]), 10)
+        for row, reference in zip(report["records"], json.loads(raw)["records"], strict=True):
+            self.assertTrue(row["npu_execution_verified"])
+            self.assertEqual(row["id"], reference["id"])
+            self.assertEqual(row["expected_bucket_calls"], reference["expected_bucket_calls"])
+            for key in ("answers", "usage", "model"):
+                self.assertEqual(row["output"][key], reference["output"][key])
 
     def test_receipts_cover_every_pinned_length(self):
         settings = load_pinned_settings(MIXED)

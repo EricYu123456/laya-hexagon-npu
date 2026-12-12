@@ -63,7 +63,7 @@ Two more runs used the same alternating three-request schedule, ten resident gra
 | 1 s | Refund | 4.07 | 151.24 | 75.98 | 632 / 233 | 2.713× |
 | 1 s | Card routing | 5.14 | 333.19 | 109.90 | 889 / 447 | 1.988× |
 
-Each timing column is a separate median of five samples. The three spans describe the NPU worker. The CPU and NPU workers recorded zero major page faults during the 60 timed predictions. Work after the encoder, including the CPU decision layers, accounted for much more time than input processing. It was faster after a one-second pause in these traces. That does not explain the separate ten-second result. QNN also logged HTP architecture and power configuration warnings. The requested mode does not prove any particular clock speed. The two runs do not establish a stable 2× result for alarm or card routing.
+Each timing column is a separate median of five samples. The three spans describe the NPU worker. The CPU and NPU workers recorded zero major page faults during the 60 timed predictions. Work after the encoder, including the CPU decision layers, accounted for much more time than input processing. It was faster after a one-second pause in these traces. That does not explain the separate ten-second result. QNN logged HTP architecture detection warnings. The requested mode does not prove any particular clock speed. The two runs do not establish a stable 2× result for alarm or card routing.
 
 ## Switching across all ten graphs
 
@@ -115,6 +115,12 @@ The [nine suites](qualification.tar.gz) each passed the original average-based t
 The [paired comparison](paired.json) uses the same CPU references and input tokens as the [six-graph configuration](../pinned-2026-12-12/). Two answers newly passed and none newly failed. Comparing the two NPU variants directly, one decision changed and the maximum TV between them was 0.0273%. Adding lengths and changing the decision layer made little difference to the large errors relative to native CPU Laya.
 
 All 1,593 requests used the NPU encoder. Every suite began in a fresh process, created ten sessions and evicted none. The 168-token graph received zero calls. The remaining nine graphs all handled real questions.
+
+## HTTP replay
+
+An [isolated HTTP service](p19-http.json.gz) ran revision `ea04705` on localhost with the same nine active lengths. It replayed all ten supplementary requests from the frozen qualification. All 15 answers, token usage and model identifiers matched the standalone NPU results. The service handled transitions from 56 to 1024 and back. Five invalid requests returned HTTP 422 without any NPU work.
+
+After warmup, the number of created sessions stayed at ten, evictions stayed at zero and cumulative session load time did not change. The NPU call counter increased from one to sixteen. There were no CPU encoder fallbacks. Use the [deployment verifier](../../docs/deployment.md) with `--require-no-reloads` to repeat this check. It checks integration and session use. The per-answer fidelity result comes from the full qualification above.
 
 ## Reproduce the configuration
 
