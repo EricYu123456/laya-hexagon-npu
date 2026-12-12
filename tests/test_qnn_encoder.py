@@ -80,6 +80,25 @@ class EncoderContractTests(unittest.TestCase):
         expected[ids == 0] = 0
         torch.testing.assert_close(hidden, expected)
 
+    def test_skip_a_slower_graph_without_losing_capacity_or_reloading(self):
+        encoder = QNNEncoder(TinyEncoder(), {2: "s", 4: "m", 8: "l"}, resident_limit=3)
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            encoder.configure_routes("4")
+        for b in encoder.bucket_paths:
+            encoder._shared_sessions[b] = SimpleNamespace(run=lambda _, feed: [feed["inputs_embeds"]])
+        for bad in ("0", "8", "1", "2,2", "2,", "-1", "2.5"):
+            with self.assertRaises(ValueError):
+                encoder.configure_routes(bad)
+        encoder.configure_routes("4")
+        self.assertEqual(encoder.stats["routing_buckets"], [2, 8])
+        encoder(torch.tensor([[1, 2, 3]]))
+        encoder.enable_per_question()
+        x = torch.tensor([[1, 2, 0], [1, 2, 3]])
+        encoder(x, x.ne(0))
+        self.assertEqual(encoder.stats["bucket_calls"], {"8": 2, "2": 1})
+        self.assertEqual(encoder.stats["session_creations"], 0)
+        self.assertEqual(list(encoder._shared_sessions), [2, 4, 8])
+
     def test_provider_failure_propagates_without_fallback(self):
         encoder = QNNEncoder(TinyEncoder(), {8: "model.onnx"})
         session = SimpleNamespace(run=Mock(side_effect=RuntimeError("HTP graph failed")))

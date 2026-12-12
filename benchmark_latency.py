@@ -26,6 +26,10 @@ def read_json(path):
 def pinned_settings(assets, counters):
     """Identify a fully resident deployment independently of its bundle paths."""
     buckets = assets["supported_buckets"]
+    routes = assets.get("routing_buckets", buckets)
+    if (routes != counters.get("routing_buckets", buckets) or not routes or not buckets
+            or routes != sorted(set(routes)) or not set(routes).issubset(buckets) or routes[-1] != max(buckets)):
+        raise ValueError("Inconsistent routing buckets in pinned NPU report")
     if assets.get("sustained", False) is not counters.get("sustained", False):
         raise ValueError("Inconsistent sustained setting in pinned NPU report")
     if ("arm_head_sha256" in assets) != ("arm_head" in counters):
@@ -41,6 +45,7 @@ def pinned_settings(assets, counters):
         "checkpoint_sha256": assets["checkpoint_sha256"],
         "models": {str(b): assets["models"][str(b)]["sha256"] for b in buckets},
         "shared_contexts": groups,
+        **({"routing_buckets": routes} if routes != buckets else {}),
         "resident_session_limit": counters["resident_session_limit"],
         **({"sustained": True} if assets.get("sustained") else {}),
         **({"arm_head_sha256": assets["arm_head_sha256"]} if "arm_head_sha256" in assets else {}),
@@ -182,7 +187,7 @@ def worker(args, cases, backend, output):
     records = {case["id"]: {"samples_ms": []} for case in cases}
     order = []
     assets = agent.fidelity_metadata() if backend == "npu" else {}
-    buckets = assets.get("supported_buckets", [])
+    buckets = assets.get("routing_buckets", assets.get("supported_buckets", []))
     if backend == "npu" and args.expect_pinned:
         check_pinned_settings(assets, accelerator_stats(agent), args.expect_pinned)
 

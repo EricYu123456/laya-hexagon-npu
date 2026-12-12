@@ -88,6 +88,7 @@ def load_inputs(args):
         if [r['id'] for r in expected['records']] != [p['id'] for p in suite]:
             raise ValueError('Expected NPU report is incomplete')
         buckets = sorted(expected.get('candidate_assets', {}).get('supported_buckets', []))
+        buckets = expected.get('candidate_assets', {}).get('routing_buckets', buckets)
         per_question = expected.get('candidate_assets', {}).get('per_question', False)
         if not buckets:
             raise ValueError('Expected NPU report has no supported buckets')
@@ -154,6 +155,7 @@ def main(argv=None):
         if expected is not None and (expected['candidate_assets'].get('per_question', False) is not per_question
                                      or expected['candidate_assets'].get('sustained', False) is not first.get('sustained', False)
                                      or expected['candidate_assets'].get('arm_head_sha256') != first.get('arm_head_sha256')
+                                     or expected['candidate_assets'].get('routing_buckets') != first.get('routing_buckets')
                                      or expected['candidate_assets']['supported_buckets'] != first['supported_buckets']):
             raise ValueError('Service graph selection or performance mode differs from standalone report')
         invalid = [
@@ -176,7 +178,8 @@ def main(argv=None):
         metrics, buckets_seen = [], []
         for position, (probe, original) in enumerate(zip(suite, reference['records'])):
             before = health(args.base_url, args.timeout)
-            counts = expected_bucket_calls(original['tokens'], first['supported_buckets'], per_question=per_question)
+            routes = first.get('routing_buckets', first['supported_buckets'])
+            counts = expected_bucket_calls(original['tokens'], routes, per_question=per_question)
             bucket = max(map(int, counts))
             status, answer, elapsed = http_json(args.base_url, '/predict',
                                                {k: probe[k] for k in ['state', 'questions']}, args.timeout)

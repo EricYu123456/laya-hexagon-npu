@@ -105,6 +105,7 @@ def main(argv=None):
                                       for k, v in bucket_counts.items()
                                       if v - previous_counts.get(str(k), 0)}}
             buckets = report["candidate_assets"]["supported_buckets"]
+            buckets = report["candidate_assets"].get("routing_buckets", buckets)
             expected = expected_bucket_calls(tokens, buckets, per_question=report["candidate_assets"].get("per_question", False))
             record["accelerator_delta"] = delta
             record["expected_bucket_calls"] = expected

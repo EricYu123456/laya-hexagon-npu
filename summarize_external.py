@@ -190,6 +190,10 @@ def audit_suite(entry, plan, root, proof, limits):
                 "Reference checkpoint differs from plan")
     buckets = sorted(int(b) for b in graphs)
     require(assets.get("supported_buckets") == buckets, "Candidate bucket metadata differs")
+    require(assets.get("routing_buckets") == plan.get("routing_buckets"), "Candidate graph selection differs")
+    routes = plan.get("routing_buckets", buckets)
+    require(routes and sorted(set(routes)) == routes and set(routes).issubset(buckets)
+            and routes[-1] == buckets[-1], "Invalid graph selection")
     ids = [p["id"] for p in suite]
     require(len(set(ids)) == len(ids), "Duplicate suite IDs")
     require(ids == [r["id"] for r in ref["records"]] == [r["id"] for r in candidate["records"]],
@@ -223,7 +227,7 @@ def audit_suite(entry, plan, root, proof, limits):
         require(original["output"]["usage"] == actual["output"]["usage"]
                 and original["output"]["usage"]["input_tokens"] == tokens["tokens"], "Reported token usage differs")
         require(set(original["output"]["answers"]) == set(actual["output"]["answers"]) == {"route"}, "Answer coverage differs")
-        bucket = str(next((b for b in buckets if b >= tokens["tokens"]), 0))
+        bucket = str(next((b for b in routes if b >= tokens["tokens"]), 0))
         expected_calls = {bucket: 1}
         require(actual.get("npu_execution_verified") is True
                 and actual.get("expected_bucket_calls") == expected_calls

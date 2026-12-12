@@ -21,6 +21,20 @@ def boolean_setting(name, default):
     return value in {"1", "true", "yes", "on"}
 
 
+def routing_buckets(buckets, skip):
+    """Keep slower lengths resident in a shared binary but route past them."""
+    options = sorted(map(int, buckets))
+    if not skip:
+        return options
+    parts = [item.strip() for item in skip.split(",")]
+    if not all(item.isascii() and item.isdecimal() for item in parts):
+        raise ValueError("LAYA_NPU_SKIP_BUCKETS must contain comma-separated graph lengths")
+    omitted = set(map(int, parts))
+    if len(omitted) != len(parts) or not omitted.issubset(options) or options[-1] in omitted:
+        raise ValueError("Skipped graph lengths must be distinct, available and below maximum capacity")
+    return [b for b in options if b not in omitted]
+
+
 def select_bucket(buckets, sequence_length):
     """Select capacity without changing or truncating the original sequence."""
     if sequence_length < 1:

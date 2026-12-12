@@ -97,7 +97,7 @@ def pinned_buckets(hashes, backend, setting, limit, require_all, cache_enabled):
                     raise ValueError(f"Bucket {width} belongs to multiple pinned groups")
                 pinned[width] = directory
     if require_all and set(pinned) != set(hashes):
-        raise ValueError("Pin every bucket for per-question routing or sustained mode")
+        raise ValueError("Pin every bucket for per-question routing, skipped lengths or sustained mode")
     required = len(pinned) + int(len(pinned) < len(hashes))
     if limit < required:
         raise ValueError(f"Set LAYA_NPU_RESIDENT_SESSIONS to at least {required}")
@@ -111,7 +111,7 @@ def context_plan(paths, metadata, hashes, model_dir):
     import onnxruntime_qnn as qnn
     from laya_npu import QNNEncoder
     from npu.compile_contexts import _config_only_encoder
-    from npu.fidelity_runtime import boolean_setting, qnn_backend_identity, validate_correction_backend
+    from npu.fidelity_runtime import boolean_setting, qnn_backend_identity, routing_buckets, validate_correction_backend
 
     flags = {key: boolean_setting("LAYA_NPU_" + key, False)
              for key in ("MAPPED_CHECKPOINT", "SELECTED_HEAD", "PER_QUESTION", "SUSTAINED", "ARM_HEAD")}
@@ -129,8 +129,10 @@ def context_plan(paths, metadata, hashes, model_dir):
         raise ValueError("Source npu/env.sh to select the HTP stub and skeleton")
     for width, expected in adapter._correction_runtimes.items():
         validate_correction_backend(expected, runtime, width)
+    skip = os.environ.get("LAYA_NPU_SKIP_BUCKETS")
+    routes = routing_buckets(paths, skip)
     pinned = pinned_buckets(hashes, qnn_backend_identity(runtime), os.environ.get("LAYA_NPU_SHARED_CONTEXT"),
-                            limit, flags["PER_QUESTION"] or flags["SUSTAINED"], adapter.cache_enabled)
+                            limit, flags["PER_QUESTION"] or flags["SUSTAINED"] or bool(skip), adapter.cache_enabled)
     rows = []
     for width in sorted(paths):
         if width in pinned:
@@ -141,7 +143,7 @@ def context_plan(paths, metadata, hashes, model_dir):
             path = adapter._context_cache_path(width, ort, qnn, options)
             state = "cache_present" if path.is_file() and path.stat().st_size > 0 else "cache_missing"
         rows.append({"bucket": width, "state": state, "path": str(path)})
-    return {"graphs": rows, "resident_limit": limit, "flags": flags}
+    return {"graphs": rows, "resident_limit": limit, "flags": flags, "routing_buckets": routes}
 
 
 def diagnose(manifest, model_dir):

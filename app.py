@@ -103,6 +103,8 @@ async def lifespan(app):
                  'cpu_fallbacks': 0}
     if DEVICE == 'npu':
         readiness['supported_buckets'] = list(buckets)
+        if 'routing_buckets' in candidate.npu_stats:
+            readiness['routing_buckets'] = list(candidate.npu_stats['routing_buckets'])
         if candidate.npu_stats.get('per_question'):
             readiness['per_question'] = True
         if candidate.npu_stats.get('sustained'):

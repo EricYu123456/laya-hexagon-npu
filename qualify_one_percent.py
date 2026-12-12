@@ -33,7 +33,7 @@ from benchmark_fidelity import (
     validate_reference_row,
 )
 from summarize_external import is_sha256, numeric_equal, require, upstream_identity
-from npu.fidelity_runtime import boolean_setting
+from npu.fidelity_runtime import boolean_setting, routing_buckets
 
 
 THRESHOLDS = {"decision_mismatch_max": .01, "mean_total_variation_max": .01}
@@ -94,8 +94,12 @@ def check_routing(plan):
     require(type(per_question) is bool, "Invalid per-question setting")
     sustained = plan.get("sustained", False)
     require(type(sustained) is bool, "Invalid sustained setting")
-    if per_question or sustained:
+    if per_question or sustained or "routing_buckets" in plan:
         graphs = sorted(map(int, plan["graph_sha256_by_bucket"]))
+        routes = plan.get("routing_buckets", graphs)
+        require(isinstance(routes, list) and routes and all(type(n) is int for n in routes)
+                and sorted(set(routes)) == routes and set(routes).issubset(graphs) and routes[-1] == graphs[-1],
+                "Invalid routing buckets")
         pinned = sorted(b for group in plan.get("shared_contexts", []) for b in group["buckets"])
         require(pinned == graphs and plan.get("resident_session_limit", 1) >= len(graphs),
                 "Per-question routing and sustained mode require every graph to be pinned exactly once")
@@ -257,6 +261,8 @@ def prepare(args):
                         "legacy-service-requests": {"suite": "legacy", "indices": list(range(4, 7))}}}
     if arm_head:
         plan["arm_head_sha256"] = plan["harness_sha256"]["npu/liblaya_arm_projection.so"]
+    if skip := os.environ.get("LAYA_NPU_SKIP_BUCKETS"):
+        plan["routing_buckets"] = routing_buckets(hashes, skip)
     check_routing(plan)
     write_json(output / "qualification-plan.json", plan)
     print(f"Frozen {len(entries)} complete suites / {sum(e['decisions'] for e in entries)} decisions in {output}")
@@ -366,6 +372,7 @@ def audit_suite(entry, plan, directory):
     require(assets.get("sustained", False) is plan.get("sustained", False), "Sustained setting differs")
     buckets = sorted(int(k) for k in graphs)
     require(assets.get("supported_buckets") == buckets, "Supported buckets differ")
+    require(assets.get("routing_buckets") == plan.get("routing_buckets"), "Routing buckets differ")
     require([p["id"] for p in suite] == [r["id"] for r in candidate["records"]], "Candidate complete coverage/order differs")
     all_metrics, per_request, expected_total = [], [], Counter()
     for probe, original, actual in zip(suite, reference["records"], candidate["records"]):
@@ -374,7 +381,7 @@ def audit_suite(entry, plan, directory):
         require(actual["tokens"] == original["tokens"] and actual.get("tokens_equal") is True
                 and actual.get("reported_tokens_equal") is True
                 and actual["output"]["usage"] == original["output"]["usage"], "Token/marker inputs differ")
-        calls = bucket_calls(actual["tokens"], buckets, per_question=per_question)
+        calls = bucket_calls(actual["tokens"], plan.get("routing_buckets", buckets), per_question=per_question)
         require(actual.get("npu_execution_verified") is True and actual.get("expected_bucket_calls") == calls
                 and actual.get("accelerator_delta") == {"npu_calls": len(probe["questions"]), "cpu_fallbacks": 0, "bucket_calls": calls},
                 "Missing actual per-request NPU execution proof")
@@ -387,7 +394,8 @@ def audit_suite(entry, plan, directory):
     stats = candidate.get("accelerator_stats_after_measurement") or {}
     require(stats.get("per_question", False) is per_question, "Measured per-question setting differs")
     require(stats.get("sustained", False) is plan.get("sustained", False), "Measured sustained setting differs")
-    if per_question or plan.get("sustained"):
+    require(stats.get("routing_buckets") == plan.get("routing_buckets"), "Measured routing buckets differ")
+    if per_question or plan.get("sustained") or "routing_buckets" in plan:
         require(stats.get("session_evictions") == 0 and stats.get("session_creations") == len(buckets),
                 "Pinned inference reloaded a session")
     if "arm_head_sha256" in plan:
@@ -472,7 +480,9 @@ def run(args):
     plan = validate_plan(directory)
     validate_live_assets(plan)
     env = os.environ.copy()
+    skip = sorted(set(map(int, plan["graph_sha256_by_bucket"])) - set(plan["routing_buckets"])) if "routing_buckets" in plan else []
     env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1",
+               LAYA_NPU_SKIP_BUCKETS=",".join(map(str, skip)),
                LAYA_NPU_SELECTED_HEAD="1" if plan.get("selected_head") else "0",
                LAYA_NPU_ARM_HEAD="1" if plan.get("arm_head_sha256") else "0",
                LAYA_NPU_PER_QUESTION="1" if plan.get("per_question") else "0",

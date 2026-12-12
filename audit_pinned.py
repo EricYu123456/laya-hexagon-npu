@@ -68,7 +68,8 @@ def check_encoder(npu):
     counts = Counter()
     for row in npu["order"]:
         tokens = npu["records"][row["case"]]["tokens"]
-        expected = expected_bucket_calls(tokens, assets["supported_buckets"], per_question=enabled)
+        expected = expected_bucket_calls(tokens, assets.get("routing_buckets", assets["supported_buckets"]),
+                                         per_question=enabled)
         if row["bucket_calls"] != expected:
             raise ValueError(f"Unexpected NPU graph for {row['case']}")
         counts.update(expected)

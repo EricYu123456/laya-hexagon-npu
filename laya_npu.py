@@ -23,7 +23,7 @@ import torch
 
 from npu.fidelity_runtime import (
     artifact_metadata, attention_masks, boolean_setting, correction_runtime_requirements, load_bucket_manifest,
-    qnn_backend_fingerprint, qnn_backend_identity, select_bucket, sha256_file,
+    qnn_backend_fingerprint, qnn_backend_identity, routing_buckets, select_bucket, sha256_file,
     validate_correction_backend,
 )
 
@@ -73,6 +73,7 @@ class QNNEncoder(torch.nn.Module):
         self.config = encoder.config
         self.tok_embeddings = encoder.get_input_embeddings()
         self.bucket_paths = dict(sorted(bucket_paths.items()))
+        self._routes = tuple(self.bucket_paths)
         self.mask_penalty = float(mask_penalty)
         self.local_radius = int(self.config.local_attention) // 2
         self.pad_token_id = int(self.config.pad_token_id)
@@ -134,6 +135,13 @@ class QNNEncoder(torch.nn.Module):
 
     def get_input_embeddings(self):
         return self.tok_embeddings
+
+    def configure_routes(self, skip):
+        routes = routing_buckets(self.bucket_paths, skip)
+        if self._shared_sessions.keys() != self.bucket_paths.keys():
+            raise ValueError("Skipping a graph requires every graph to be pinned")
+        self._routes = tuple(routes)
+        self.stats["routing_buckets"] = routes
 
     def enable_per_question(self):
         """Allow different questions in one request to use different pinned graphs."""
@@ -321,7 +329,7 @@ class QNNEncoder(torch.nn.Module):
         if attention_mask.shape != input_ids.shape:
             raise ValueError("attention_mask and input_ids must have the same shape")
         batch_size, original_length = input_ids.shape
-        batch_bucket = select_bucket(self.bucket_paths, original_length)
+        batch_bucket = select_bucket(self._routes, original_length)
         output = torch.zeros((batch_size, original_length, self.hidden_size), dtype=torch.float32)
         # Validate the entire batch before starting any accelerator work.
         lengths = []
@@ -337,7 +345,7 @@ class QNNEncoder(torch.nn.Module):
             sessions = {}
             for row, length in enumerate(lengths):
                 start = time.perf_counter_ns()
-                bucket = select_bucket(self.bucket_paths, length) if self._per_question else batch_bucket
+                bucket = select_bucket(self._routes, length) if self._per_question else batch_bucket
                 if bucket not in sessions:
                     sessions[bucket] = self._get_session(bucket)
                 session = sessions[bucket]
@@ -443,6 +451,9 @@ class NPUAgent:
         if boolean_setting("LAYA_NPU_PER_QUESTION", False):
             adapter.enable_per_question()
             self._fidelity_metadata["per_question"] = True
+        if skip := os.environ.get("LAYA_NPU_SKIP_BUCKETS"):
+            adapter.configure_routes(skip)
+            self._fidelity_metadata["routing_buckets"] = list(adapter._routes)
 
     def __getattr__(self, name):
         return getattr(self._agent, name)
