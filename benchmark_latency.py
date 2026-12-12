@@ -174,6 +174,43 @@ def transition_summary(npu, repeats):
     return rows
 
 
+class EncoderTrace:
+    """Time the outer boundaries of an encoder call without retaining model inputs."""
+
+    def __init__(self, encoder):
+        self.hooks = [encoder.register_forward_pre_hook(self._enter), encoder.register_forward_hook(self._leave)]
+        self.reset()
+
+    def reset(self):
+        self.first = self.last = None
+        self.entries = self.exits = 0
+
+    def _enter(self, module, inputs):
+        if self.first is None:
+            self.first = time.perf_counter_ns()
+        self.entries += 1
+
+    def _leave(self, module, inputs, output):
+        self.last = time.perf_counter_ns()
+        self.exits += 1
+
+    def finish(self, begin, end, initial, final):
+        if (not self.entries or self.exits != self.entries
+                or not begin <= self.first <= self.last <= end):
+            raise ValueError("Missing or inconsistent encoder hooks during prediction")
+        return {
+            "encoder_calls": self.entries,
+            "cpu_split_ms": {"before_encoder": (self.first - begin) / 1e6,
+                             "after_encoder": (end - self.last) / 1e6},
+            "page_faults": {"minor": final.ru_minflt - initial.ru_minflt,
+                            "major": final.ru_majflt - initial.ru_majflt},
+        }
+
+    def close(self):
+        for hook in self.hooks:
+            hook.remove()
+
+
 def worker(args, cases, backend, output):
     import resource
     import torch
@@ -190,6 +227,7 @@ def worker(args, cases, backend, output):
     buckets = assets.get("routing_buckets", assets.get("supported_buckets", []))
     if backend == "npu" and args.expect_pinned:
         check_pinned_settings(assets, accelerator_stats(agent), args.expect_pinned)
+    trace = EncoderTrace(agent.model.encoder) if args.trace_encoder else None
 
     def predict(case, warmup):
         state, questions = case["state"], case["questions"]
@@ -198,9 +236,15 @@ def worker(args, cases, backend, output):
         pause = args.idle_seconds if not warmup else 0
         if pause:
             time.sleep(pause)
+        if trace:
+            trace.reset()
+            initial = resource.getrusage(resource.RUSAGE_SELF)
         begin = time.perf_counter_ns()
         result = agent.predict(state, questions)
-        elapsed_ms = (time.perf_counter_ns() - begin) / 1e6
+        end = time.perf_counter_ns()
+        elapsed_ms = (end - begin) / 1e6
+        if trace:
+            details = trace.finish(begin, end, initial, resource.getrusage(resource.RUSAGE_SELF))
         if "result" not in row:
             row["first_predict_ms"] = elapsed_ms
             row["result"] = result
@@ -210,6 +254,8 @@ def worker(args, cases, backend, output):
         if result["usage"]["input_tokens"] != sum(rec["tokens"] for rec in row["tokens"].values()):
             raise ValueError(f"Reported token count differs for {case['id']}")
         item = {"case": case["id"], "warmup": warmup, "elapsed_ms": elapsed_ms, "idle_seconds": pause}
+        if trace:
+            item.update(details)
         if backend == "npu":
             after = accelerator_stats(agent)
             bucket_counts = {k: v - before["bucket_calls"].get(k, 0)
@@ -243,6 +289,8 @@ def worker(args, cases, backend, output):
             sequence = transition_cycle(cases, repetition) if args.pattern == "transitions" else cases
             for case in sequence:
                 predict(case, warmup=False)
+    if trace:
+        trace.close()
     report = {"load_seconds": load_seconds, "records": records, "order": order, "runtime": runtime_info(),
               "module": module.__name__, "module_sha256": sha256_file(module.__file__),
               "model_files": model_fingerprint(args.model_dir),
@@ -300,6 +348,8 @@ def main():
     parser.add_argument("--pattern", choices=["steady", "alternating", "transitions"], default="steady",
                         help="Use transitions to measure every ordered pair of fixtures, including self-pairs")
     parser.add_argument("--npu-first", action="store_true")
+    parser.add_argument("--trace-encoder", action="store_true",
+                        help="Measure CPU work before and after the encoder and per-prediction page faults")
     parser.add_argument("--require-targets", action="store_true", help="Exit nonzero if any selected case misses its target")
     parser.add_argument("--require-every-question", action="store_true",
                         help="Require 2x per case and matching decisions with TV below 0.01 on every question")
@@ -336,6 +386,8 @@ def main():
                   "summary": rows, "all_selected_pass": all(row["passes"] for row in rows),
                   "all_questions_and_speed_pass": all(row["passes_every_question_and_speed"] for row in rows),
                   "measurements": runs}
+        if args.trace_encoder:
+            report["trace_encoder"] = True
         if args.pattern == "transitions":
             report["transitions"] = transition_summary(runs["npu"], args.repeats)
         if args.expect_pinned:

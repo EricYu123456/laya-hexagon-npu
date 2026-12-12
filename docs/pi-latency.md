@@ -50,6 +50,10 @@ Both workers pause before each timed prediction. Warmups run without pauses and 
 
 For each NPU prediction, `timing_ms` splits elapsed time into session selection (including any reload), input preparation, the ONNX Runtime call, output validation and copying, and the remaining work (`other`). The remainder includes tokenization and the CPU decision head. The runtime call includes input and output transfers. The narrower `session_load_ms` counter overlaps selection and must only be counted once.
 
+For a closer look at pauses, add `--trace-encoder` to both runs and keep the same cases and order. Each worker records the wall time before entering the encoder and after leaving it in `cpu_split_ms`. The first span includes tokenization. The second includes the decision layers and answer formatting. These spans are already included in the prediction time and in the NPU worker's `other`. The timer includes a small amount of overhead from the PyTorch hooks. Compare traced runs with one another.
+
+The optional `page_faults` counts cover the worker process during the prediction, excluding the pause. A minor fault can be resolved without reading a page from storage. A major fault requires I/O. Counts alone cannot identify the file, distinguish CPU clock changes from scheduling delays, or assign a cause to an individual slowdown. The offline audit checks trace coverage, nonnegative counts and the time bounds on both workers, including warmups.
+
 Set `LAYA_NPU_SELECTED_HEAD=1` to evaluate a shorter final step in the FP32 CPU decision head. Laya reads the summary token at position zero and the option markers from the last Transformer layer. This setting computes those query rows while keeping all input keys and values available to attention. Upstream Laya still scores the options and formats its answers. The original full head is the default. Different FP32 kernel reduction orders can change the last digits, so run the fidelity qualification with the same setting. New qualification plans record the head choice, its code hash when enabled, and the resident-session limit.
 
 ### Choose lengths before compiling

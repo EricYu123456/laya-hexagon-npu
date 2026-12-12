@@ -1,10 +1,12 @@
 """Check that the offline replay rejects inconsistent samples and graph usage."""
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from audit_pinned import audit, read_report, selection_times
-from benchmark_latency import load_pinned_settings, load_plan
+from benchmark_latency import EncoderTrace, load_pinned_settings, load_plan
 
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
 TRANSITIONS = REPORTS / "transitions-2026-12-12"
@@ -25,6 +27,51 @@ class PinnedAuditTests(unittest.TestCase):
         self.assertEqual(len(audit(read_report(REFERENCE), plan)), 7)
         self.assertRaises(ValueError, audit, self.data, self.plan[1:])
         self.assertRaises(ValueError, audit, self.data, self.plan, dict(self.settings, per_question=True))
+
+    def test_trace_measures_only_outer_spans_and_removes_hooks(self):
+        import torch
+        encoder = torch.nn.Identity()
+        initial = SimpleNamespace(ru_minflt=10, ru_majflt=3)
+        final = SimpleNamespace(ru_minflt=20, ru_majflt=4)
+        trace = EncoderTrace(encoder)
+        with self.assertRaisesRegex(ValueError, "encoder hooks"):
+            trace.finish(1, 2, initial, final)
+        with patch("benchmark_latency.time.perf_counter_ns", side_effect=[2_000_000, 3_000_000, 5_000_000]):
+            encoder(1)
+            encoder(2)
+        self.assertEqual(trace.finish(1_000_000, 9_000_000, initial, final), {
+            "encoder_calls": 2, "cpu_split_ms": {"before_encoder": 1., "after_encoder": 4.},
+            "page_faults": {"minor": 10, "major": 1},
+        })
+        trace.reset()
+        trace.close()
+        encoder(3)
+        self.assertEqual(trace.entries, 0)
+
+    def test_audit_requires_complete_and_disjoint_traces_on_both_backends(self):
+        data = deepcopy(self.data)
+        data["trace_encoder"] = True
+        self.assertRaisesRegex(ValueError, "trace", audit, data, self.plan)
+        for worker in data["measurements"].values():
+            for row in worker["order"]:
+                row.update(encoder_calls=1, cpu_split_ms={"before_encoder": 0.1, "after_encoder": 1.0},
+                           page_faults={"minor": 22, "major": 0})
+        audit(data, self.plan)
+        for backend, field, value in [
+            ("cpu", "page_faults", {"major": -1, "minor": 0}),
+            ("cpu", "encoder_calls", 0),
+            ("cpu", "cpu_split_ms", {"before_encoder": -1, "after_encoder": 1}),
+            ("npu", "cpu_split_ms", {"before_encoder": 0, "after_encoder": float("nan")}),
+        ]:
+            row = data["measurements"][backend]["order"][0]
+            original, row[field] = row[field], value
+            self.assertRaisesRegex(ValueError, "trace", audit, data, self.plan)
+            row[field] = original
+        npu = data["measurements"]["npu"]["order"][0]
+        npu["cpu_split_ms"]["after_encoder"] = npu["timing_ms"]["other"]
+        self.assertRaisesRegex(ValueError, "trace", audit, data, self.plan)
+        data.pop("trace_encoder")
+        self.assertRaisesRegex(ValueError, "without trace_encoder", audit, data, self.plan)
 
     def test_selection_statistics_exclude_ambiguous_multi_question_requests(self):
         order = self.data["measurements"]["npu"]["order"]
@@ -52,6 +99,17 @@ class PinnedAuditTests(unittest.TestCase):
         self.assertRaises(ValueError, audit, data, self.plan)
         data = deepcopy(self.data)
         data["measurements"]["cpu"]["records"]["alarm"]["samples_ms"][0] += 1
+        self.assertRaises(ValueError, audit, data, self.plan)
+
+    def test_summary_accepts_float_noise_but_rejects_rounded_values_or_changed_gates(self):
+        data = deepcopy(self.data)
+        metrics = data["summary"][0]["fidelity"]["total_variation"]
+        metrics["mean"] += 1e-15
+        audit(data, self.plan)
+        metrics["mean"] += 1e-9
+        self.assertRaises(ValueError, audit, data, self.plan)
+        data = deepcopy(self.data)
+        data["summary"][0]["passes"] = not data["summary"][0]["passes"]
         self.assertRaises(ValueError, audit, data, self.plan)
 
     def test_reject_changed_gate_totals_or_matrix(self):

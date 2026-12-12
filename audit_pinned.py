@@ -13,6 +13,7 @@ from benchmark_latency import (
     transition_cycle, transition_summary,
 )
 from benchmark_probes import expected_bucket_calls
+from summarize_external import numeric_equal
 
 
 def read_report(path):
@@ -37,7 +38,23 @@ def schedule(ids, pattern, repeats):
         raise ValueError("Unknown prediction order")
 
 
-def check_samples(worker, ids, pattern, repeats, idle):
+def check_trace(row, enabled):
+    fields = {"encoder_calls", "cpu_split_ms", "page_faults"}
+    if not enabled:
+        if fields.intersection(row):
+            raise ValueError("Encoder trace fields present without trace_encoder")
+        return
+    split, faults = row.get("cpu_split_ms"), row.get("page_faults")
+    if (type(row.get("encoder_calls")) is not int or row["encoder_calls"] < 1
+            or not isinstance(split, dict) or set(split) != {"before_encoder", "after_encoder"}
+            or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in split.values())
+            or sum(split.values()) > row.get("timing_ms", {}).get("other", row["elapsed_ms"]) + 1e-6
+            or not isinstance(faults, dict) or set(faults) != {"minor", "major"}
+            or any(type(v) is not int or v < 0 for v in faults.values())):
+        raise ValueError("Invalid encoder trace or page fault count")
+
+
+def check_samples(worker, ids, pattern, repeats, idle, trace=False):
     """Reconstruct the per-case samples in execution order on each backend."""
     if set(worker["records"]) != set(ids):
         raise ValueError("Report and requested plan cover different cases")
@@ -50,6 +67,7 @@ def check_samples(worker, ids, pattern, repeats, idle):
         elapsed = row["elapsed_ms"]
         if not math.isfinite(elapsed) or elapsed <= 0:
             raise ValueError("Invalid prediction time")
+        check_trace(row, trace)
         samples[row["case"]].append(elapsed)
     for key, record in worker["records"].items():
         if samples[key] != [record["first_predict_ms"], *record["samples_ms"]]:
@@ -102,16 +120,22 @@ def audit(data, cases, expected=None):
     repeats, idle, pattern = data["repeats"], data.get("idle_seconds", 0), data["pattern"]
     if type(repeats) is not int or repeats < 1 or not math.isfinite(idle) or idle < 0:
         raise ValueError("Invalid repeat count or pause")
+    trace = data.get("trace_encoder", False)
+    if type(trace) is not bool:
+        raise ValueError("Expected a boolean trace_encoder flag")
     for worker in (cpu, npu):
-        check_samples(worker, [c["id"] for c in cases], pattern, repeats, idle)
+        check_samples(worker, [c["id"] for c in cases], pattern, repeats, idle, trace)
     check_encoder(npu)
     if data.get("measured_session_loads", 0):
         raise ValueError("Expected no measured session loads")
     if pattern == "transitions" and transition_summary(npu, repeats) != data["transitions"]:
         raise ValueError("Recorded transition matrix differs")
     rows = compare(cases, cpu, npu)
-    if (rows != data["summary"] or data["all_selected_pass"] != all(row["passes"] for row in rows)
-            or data["all_questions_and_speed_pass"] != all(row["passes_every_question_and_speed"] for row in rows)):
+    # Python versions can round sums of probabilities differently. Use the
+    # qualification comparator for floats only. All gates are recomputed.
+    if (not numeric_equal(rows, data["summary"])
+            or data["all_selected_pass"] is not all(row["passes"] for row in rows)
+            or data["all_questions_and_speed_pass"] is not all(row["passes_every_question_and_speed"] for row in rows)):
         raise ValueError("Recorded speed or fidelity summary differs")
     return rows
 
