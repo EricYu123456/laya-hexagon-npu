@@ -1,0 +1,26 @@
+{
+  "v6-0": {
+    "cgroup_peak_bytes": 3533185024,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v6-1": {
+    "cgroup_peak_bytes": 3439697920,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v6-http": {
+    "cgroup_peak_bytes": 3268386816,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v6-probes": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 136,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}
