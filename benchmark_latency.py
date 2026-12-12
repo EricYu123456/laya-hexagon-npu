@@ -26,6 +26,8 @@ def read_json(path):
 def pinned_settings(assets, counters):
     """Identify a fully resident deployment independently of its bundle paths."""
     buckets = assets["supported_buckets"]
+    if assets.get("sustained", False) is not counters.get("sustained", False):
+        raise ValueError("Inconsistent sustained setting in pinned NPU report")
     groups = [{k: g[k] for k in ("buckets", "build_sha256", "verification_sha256")}
               for g in assets.get("shared_contexts", [])]
     if (not buckets or sorted(b for g in groups for b in g["buckets"]) != sorted(buckets)
@@ -38,13 +40,14 @@ def pinned_settings(assets, counters):
         "models": {str(b): assets["models"][str(b)]["sha256"] for b in buckets},
         "shared_contexts": groups,
         "resident_session_limit": counters["resident_session_limit"],
+        **({"sustained": True} if assets.get("sustained") else {}),
         **{flag: assets.get(flag, False) for flag in ("mapped_checkpoint", "selected_head", "per_question")},
     }
 
 
 def check_pinned_settings(assets, counters, expected):
     actual = pinned_settings(assets, counters)
-    differences = [field for field, value in actual.items() if value != expected[field]]
+    differences = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
     if differences:
         raise ValueError("Pinned NPU configuration differs from reference: " + ", ".join(differences))
 

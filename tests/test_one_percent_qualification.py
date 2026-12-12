@@ -85,6 +85,20 @@ class QualificationAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pinned"):
             self.audit()
 
+    def test_sustained_setting_requires_complete_pinning_and_runtime_evidence(self):
+        self.plan.update(sustained=True, resident_session_limit=2)
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            self.audit()
+        groups = [{"buckets": [768, 1024]}]
+        self.plan.update(shared_contexts=groups)
+        self.candidate["candidate_assets"].update(sustained=True, shared_contexts=groups)
+        stats = self.candidate["accelerator_stats_after_measurement"]
+        stats.update(resident_session_limit=2, session_evictions=0, session_creations=2)
+        with self.assertRaisesRegex(ValueError, "sustained"):
+            self.audit()
+        stats["sustained"] = True
+        self.assertTrue(self.audit()[0]["passes_one_percent"])
+
     def test_wrong_per_question_bucket_counts_are_rejected(self):
         row = self.candidate["records"][0]
         row["accelerator_delta"]["bucket_calls"] = {"768": 1, "1024": 1}

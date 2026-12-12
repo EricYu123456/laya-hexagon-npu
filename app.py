@@ -105,6 +105,8 @@ async def lifespan(app):
         readiness['supported_buckets'] = list(buckets)
         if candidate.npu_stats.get('per_question'):
             readiness['per_question'] = True
+        if candidate.npu_stats.get('sustained'):
+            readiness['sustained'] = True
     agent = candidate
     try:
         yield

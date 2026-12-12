@@ -68,7 +68,7 @@ class QNNEncoder(torch.nn.Module):
 
     def __init__(self, encoder, bucket_paths, mask_penalty=-100.0, *, model_hashes=None,
                  cache_dir=None, cache_enabled=None, zero_pad_embeddings=False,
-                 correction_metadata=None, resident_limit=1):
+                 correction_metadata=None, resident_limit=1, sustained=False):
         super().__init__()
         self.config = encoder.config
         self.tok_embeddings = encoder.get_input_embeddings()
@@ -83,6 +83,9 @@ class QNNEncoder(torch.nn.Module):
         if type(resident_limit) is not int or resident_limit < 1:
             raise ValueError("resident_limit must be a positive integer")
         self._resident_limit = resident_limit
+        if type(sustained) is not bool:
+            raise ValueError("sustained must be a boolean")
+        self._sustained = sustained
         self._resident_sessions = OrderedDict()
         self._shared_sessions = {}
         self._per_question = False
@@ -126,6 +129,8 @@ class QNNEncoder(torch.nn.Module):
             "backend_fingerprint": None,
             "correction_backend_verified_buckets": [],
         }
+        if sustained:
+            self.stats["sustained"] = True
 
     def get_input_embeddings(self):
         return self.tok_embeddings
@@ -230,15 +235,16 @@ class QNNEncoder(torch.nn.Module):
         self.stats["session_load_ns"] += time.perf_counter_ns() - started
         return session
 
-    @staticmethod
-    def _provider_options(qnn):
+    def _provider_options(self, qnn):
         return {
             "backend_path": qnn.get_qnn_htp_path(),
             "htp_arch": "68",
-            "htp_performance_mode": "burst",
+            "htp_performance_mode": "sustained_high_performance" if self._sustained else "burst",
         }
 
     def _create_session(self, bucket, *, shared_path=None, share_weights=False):
+        if self._sustained and shared_path is None:
+            raise ValueError("Sustained mode requires pinned, verified contexts")
         ort, qnn = _qnn_runtime()
         provider_options = self._provider_options(qnn)
         if self.cache_enabled or bucket in self._correction_runtimes:
@@ -373,6 +379,10 @@ class NPUAgent:
 
     def __init__(self, model_id_or_path="models/multilingual", manifest_path=None):
         selected_head = boolean_setting("LAYA_NPU_SELECTED_HEAD", False)
+        sustained = boolean_setting("LAYA_NPU_SUSTAINED", False)
+        shared = os.environ.get("LAYA_NPU_SHARED_CONTEXT")
+        if sustained and not shared:
+            raise ValueError("LAYA_NPU_SUSTAINED requires LAYA_NPU_SHARED_CONTEXT for all buckets")
         if manifest_path is None:
             manifest_path = os.environ.get(
                 "LAYA_NPU_MANIFEST", str(Path(__file__).resolve().parent / "npu/fidelity/manifest.json")
@@ -396,6 +406,7 @@ class NPUAgent:
         adapter = QNNEncoder(
             encoder, bucket_paths, metadata.get("mask_penalty", -100.0),
             resident_limit=int(os.environ.get("LAYA_NPU_RESIDENT_SESSIONS", "1")),
+            sustained=sustained,
             model_hashes={int(bucket): info["sha256"] for bucket, info in self._fidelity_metadata["models"].items()},
             zero_pad_embeddings=metadata.get("zero_pad_embeddings", False),
             correction_metadata=metadata.get("htp_conv_offset_correction"),
@@ -414,10 +425,13 @@ class NPUAgent:
         # weight validation; retain only its embedding module after replacement.
         del encoder
         gc.collect()
-        shared = os.environ.get("LAYA_NPU_SHARED_CONTEXT")
         if shared:
             from npu.shared_context import load_verified
             self._fidelity_metadata["shared_contexts"] = load_verified(adapter, shared)
+        if sustained:
+            if adapter._shared_sessions.keys() != adapter.bucket_paths.keys():
+                raise ValueError("Sustained mode requires every graph to be pinned")
+            self._fidelity_metadata["sustained"] = True
         if boolean_setting("LAYA_NPU_PER_QUESTION", False):
             adapter.enable_per_question()
             self._fidelity_metadata["per_question"] = True

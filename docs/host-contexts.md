@@ -110,6 +110,21 @@ export LAYA_NPU_SELECTED_HEAD=1
 
 This configuration pays the loading cost at startup. Check `session_creations`, `session_evictions` and per-request `session_loads` in the latency report. With all six graphs pinned, expect six creations, zero evictions and zero loads during requests. The selected head is an independent opt-in optimization. Re-run whole-model comparisons when enabling it.
 
+## Test sustained performance across idle periods
+
+With every graph pinned, set `LAYA_NPU_SUSTAINED=1` to request QNN's `sustained_high_performance` mode for the running agent. The default remains `burst`. This option applies only when opening a verified set of resident contexts. It does not change the on-disk cache key for ordinary inference, rebuild a graph, or modify system power settings. Monitor temperature and power on the target device before adopting a sustained performance request.
+
+The flag in `/health`, qualification plans and latency reports records the requested mode. Inspect the QNN logs and compare elapsed times to confirm what the board actually delivers. Check output fidelity with the mode you intend to use.
+
+```bash
+for mode in 0 1; do
+  LAYA_NPU_SUSTAINED="$mode" taskset -c 4-7 python benchmark_latency.py \
+    --plan reports/evaluation-plans/pi-latency-all.json --cases alarm refund card-route \
+    --pattern alternating --idle-seconds 1 --npu-first --repeats 5 --require-no-reloads \
+    --output ".work/power-$mode-1.json"
+done
+```
+
 ## Measure the cost of changing input length
 
 After pinning all six lengths, run a balanced sequence on the board.

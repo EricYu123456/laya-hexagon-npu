@@ -23,6 +23,20 @@ class TinyEncoder(torch.nn.Module):
 
 
 class EncoderContractTests(unittest.TestCase):
+    def test_sustained_mode_changes_only_the_pinned_runtime_performance_request(self):
+        provider = SimpleNamespace(get_qnn_htp_path=lambda: "/lib/htp.so")
+        normal = QNNEncoder(TinyEncoder(), {8: "model.onnx"})
+        sustained = QNNEncoder(TinyEncoder(), {8: "model.onnx"}, sustained=True)
+        previous = normal._provider_options(provider)
+        self.assertEqual(previous["htp_performance_mode"], "burst")
+        self.assertEqual(sustained._provider_options(provider),
+                         {**previous, "htp_performance_mode": "sustained_high_performance"})
+        self.assertTrue(sustained.stats["sustained"])
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            sustained._create_session(8)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            QNNEncoder(TinyEncoder(), {8: "model.onnx"}, sustained="false")
+
     def test_one_bucket_preserves_original_batch_positions(self):
         encoder = QNNEncoder(TinyEncoder(), {2: "small.onnx", 8: "large.onnx"})
         feeds = []

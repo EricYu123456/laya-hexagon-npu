@@ -87,11 +87,13 @@ def bucket_calls(tokens, buckets, *, per_question=False):
 def check_routing(plan):
     per_question = plan.get("per_question", False)
     require(type(per_question) is bool, "Invalid per-question setting")
-    if per_question:
+    sustained = plan.get("sustained", False)
+    require(type(sustained) is bool, "Invalid sustained setting")
+    if per_question or sustained:
         graphs = sorted(map(int, plan["graph_sha256_by_bucket"]))
         pinned = sorted(b for group in plan.get("shared_contexts", []) for b in group["buckets"])
         require(pinned == graphs and plan.get("resident_session_limit", 1) >= len(graphs),
-                "Per-question routing requires every graph to be pinned exactly once")
+                "Per-question routing and sustained mode require every graph to be pinned exactly once")
 
 
 def validate_tokens(probe, tokens, output):
@@ -239,6 +241,7 @@ def prepare(args):
             "selected_head": selected_head, "resident_session_limit": resident_limit, "mapped_checkpoint": mapped_checkpoint,
             "shared_contexts": groups,
             "per_question": boolean_setting("LAYA_NPU_PER_QUESTION", False),
+            "sustained": boolean_setting("LAYA_NPU_SUSTAINED", False),
             "harness_sha256": {p: sha256_file(ROOT / p) for p in qualification_sources(selected_head, mapped_checkpoint, groups)},
             "suites": entries,
             "subsets": {"typed-historical-heldout": {"suite": "typed-decisions-full", "indices": heldout["selection"]},
@@ -347,6 +350,7 @@ def audit_suite(entry, plan, directory):
     check_routing(plan)
     per_question = plan.get("per_question", False)
     require(assets.get("per_question", False) is per_question, "Per-question setting differs")
+    require(assets.get("sustained", False) is plan.get("sustained", False), "Sustained setting differs")
     buckets = sorted(int(k) for k in graphs)
     require(assets.get("supported_buckets") == buckets, "Supported buckets differ")
     require([p["id"] for p in suite] == [r["id"] for r in candidate["records"]], "Candidate complete coverage/order differs")
@@ -369,9 +373,10 @@ def audit_suite(entry, plan, directory):
         all_metrics.extend(metrics.values())
     stats = candidate.get("accelerator_stats_after_measurement") or {}
     require(stats.get("per_question", False) is per_question, "Measured per-question setting differs")
-    if per_question:
+    require(stats.get("sustained", False) is plan.get("sustained", False), "Measured sustained setting differs")
+    if per_question or plan.get("sustained"):
         require(stats.get("session_evictions") == 0 and stats.get("session_creations") == len(buckets),
-                "Per-question inference reloaded a session")
+                "Pinned inference reloaded a session")
     if plan.get("selected_head"):
         head = stats.get("selected_head") or {}
         require(head.get("calls", 0) > 0 and 0 < head.get("selected_query_rows", 0) < head.get("full_query_rows", 0),
@@ -451,6 +456,7 @@ def run(args):
     env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1",
                LAYA_NPU_SELECTED_HEAD="1" if plan.get("selected_head") else "0",
                LAYA_NPU_PER_QUESTION="1" if plan.get("per_question") else "0",
+               LAYA_NPU_SUSTAINED="1" if plan.get("sustained") else "0",
                LAYA_NPU_MAPPED_CHECKPOINT="1" if plan.get("mapped_checkpoint") else "0",
                LAYA_NPU_SHARED_CONTEXT=os.pathsep.join(item["directory"] for item in plan.get("shared_contexts", [])),
                LAYA_NPU_RESIDENT_SESSIONS=str(plan.get("resident_session_limit", 1)))

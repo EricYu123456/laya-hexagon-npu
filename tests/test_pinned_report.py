@@ -90,6 +90,12 @@ class PinnedReportTests(unittest.TestCase):
         counters = self.npu["counters"]
         assets["shared_contexts"][0]["directory"] = "/other/board"
         check_pinned_settings(assets, counters, expected)
+        with self.assertRaisesRegex(ValueError, "sustained"):
+            check_pinned_settings({**assets, "sustained": True}, {**counters, "sustained": True}, expected)
+        with self.assertRaisesRegex(ValueError, "sustained"):
+            check_pinned_settings(assets, counters, {**expected, "sustained": True})
+        with self.assertRaisesRegex(ValueError, "sustained"):
+            check_pinned_settings({**assets, "sustained": True}, counters, expected)
         for key in ("selected_head", "mapped_checkpoint", "per_question"):
             with self.assertRaisesRegex(ValueError, key):
                 check_pinned_settings({**assets, key: not assets.get(key)}, counters, expected)
