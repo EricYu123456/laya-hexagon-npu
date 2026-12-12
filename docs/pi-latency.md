@@ -68,6 +68,35 @@ The example selects **56, 168, 384, 448, 768 and 1024**. The eight questions con
 
 The planner minimizes total processed positions under the graph budget. Each selected length covers the questions longer than its predecessor and no longer than itself. The planner tries each possible preceding length and keeps the least expensive combination for each slot count. It always retains 1024. Use `--keep` for any other required capacity. The candidate lengths describe graphs you can build. A recommendation does not establish HTP compatibility, memory fit, output fidelity or real elapsed time. Verify all four on the Pi. Keep planning inputs separate from qualification data.
 
+### Choose between compiled lengths on the Pi
+
+Padding is a proxy for work. A 168-token graph can take more time on the accelerator than a 192-token graph. To measure this on your own hardware, first pin the verified groups, then run the following commands. Replace the candidate list with your graph lengths. Keep the same cores, power mode and runtime throughout the comparison.
+
+```bash
+unset LAYA_NPU_SKIP_BUCKETS
+taskset -c 4-7 python -m npu.profile_buckets --rounds 3 --output .work/encoder.json
+python -m npu.plan_buckets .work/lengths.json \
+  --candidates 56 168 192 200 288 384 448 512 768 1024 \
+  --max-graphs 6 --per-question --profile .work/encoder.json
+```
+
+The profiler requires all candidate graphs to be resident. It warms up each graph once, then exercises every ordered pair, including repeats, once per round. Ten graphs and three rounds mean 10 warmups and 300 timed encoder calls. Each destination gets the same synthetic tokens on every visit. The profiler checks that the output bytes match its own warmup across transitions and rejects reloads. This checks repeatability. It does not compare answers to native Laya.
+
+The profile records the selection and ONNX Runtime times inside each encoder call. The planner uses the median **whole encoder time** for each length, including input preparation and output copying. Its estimate adds those medians over the sample. It excludes startup, tokenization and the decision head, and assumes the same cost regardless of the preceding graph or actual padding. The optimum for a small sample can omit graphs used by other traffic. Do not apply the planner's output automatically.
+
+For example, if 168 is consistently slower than 192 on the same inputs, try the following comparison in separate processes. The two runs retain the same shared weights and memory requirement. The second still loads 168, then sends inputs that would use it to 192. A skipped length must exist in the manifest and cannot be the largest one.
+
+```bash
+for skip in '' 168; do
+  LAYA_NPU_SKIP_BUCKETS="$skip" taskset -c 4-7 python benchmark_latency.py \
+    --plan reports/evaluation-plans/pi-latency-all.json --cases alarm refund card-route \
+    --idle-seconds 1 --npu-first --pattern alternating --repeats 5 --require-no-reloads \
+    --output ".work/route-${skip:-all}.json"
+done
+```
+
+Measure full predictions against the same-board CPU baseline. Changing the selected length can change probabilities. Freeze the chosen routing configuration before running a new [fidelity qualification](one-percent-qualification.md).
+
 ### Different lengths within one request
 
 By default, all questions in a request use the smallest graph that fits the longest question. For example, lengths 403, 379, 377, 346 and 370 all use a 768-token graph in the six-length setup. With `LAYA_NPU_PER_QUESTION=1`, only the first question uses 768. The other four use 384. Laya receives the same padded output layout in the original question order.

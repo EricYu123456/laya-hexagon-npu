@@ -211,8 +211,18 @@ def _open_group(adapter, directory, report):
         times = {}
         for bucket in buckets:
             start = time.perf_counter_ns()
-            adapter._shared_sessions[bucket] = adapter._create_session(
-                bucket, shared_path=directory / wrapper(bucket), share_weights=len(buckets) > 1)
+            try:
+                adapter._shared_sessions[bucket] = adapter._create_session(
+                    bucket, shared_path=directory / wrapper(bucket), share_weights=len(buckets) > 1)
+            except Exception as exc:
+                if "QNN_COMMON_ERROR_MEM_ALLOC" not in str(exc):
+                    raise
+                raise RuntimeError(
+                    f"QNN_COMMON_ERROR_MEM_ALLOC opening bucket {bucket} in {directory} "
+                    f"after pinning {len(adapter._shared_sessions)} graph(s). "
+                    "Restart the process. Check memory use, try loading the largest shared binary "
+                    "first or pin fewer graphs. LAYA_NPU_SKIP_BUCKETS does not release memory."
+                ) from exc
             elapsed = time.perf_counter_ns() - start
             adapter.stats["session_load_ns"] += elapsed
             times[str(bucket)] = elapsed

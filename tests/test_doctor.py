@@ -70,6 +70,17 @@ class DoctorTests(unittest.TestCase):
             self.assertEqual(candidate.read_bytes(), b"")
         forbidden.assert_not_called()
 
+    def test_prints_active_and_skipped_lengths(self):
+        plan = {"resident_limit": 2, "flags": {}, "routing_buckets": [192],
+                "graphs": [{"bucket": b, "state": "verified_group", "path": "/group"} for b in (168, 192)]}
+        report = {"checks": {"contexts": plan}, "warnings": [], "errors": {}, "next_step": "Ready"}
+        output = io.StringIO()
+        with patch.object(doctor, "diagnose", return_value=report), redirect_stdout(output):
+            self.assertEqual(doctor.main([]), 0)
+        self.assertIn("active graph lengths [192]", output.getvalue())
+        self.assertIn("168 (skipped, still loads at startup)", output.getvalue())
+        self.assertNotIn("192 (skipped, still loads at startup)", output.getvalue())
+
     def test_changed_graph_stops_before_cache_prediction(self):
         self.model.write_bytes(b"changed")
         with patch.object(doctor, "context_plan") as plan:

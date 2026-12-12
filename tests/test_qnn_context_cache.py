@@ -175,6 +175,39 @@ class QNNContextCacheTest(unittest.TestCase):
             load_verified(self.encoder(resident_limit=2), str(folder))
         self.assertFalse(self.ort.calls)
 
+    def test_partial_load_reports_qnn_memory_failure_and_requires_restart(self):
+        folder = self.shared_bundle()
+        adapter = self.encoder(resident_limit=2)
+        with patch("npu.shared_context._incomplete_group", False), patch.object(
+            adapter, "_create_session", side_effect=[FakeSession(8), RuntimeError("QNN_COMMON_ERROR_MEM_ALLOC")]
+        ):
+            with self.assertRaisesRegex(RuntimeError, r"bucket 16 .*after pinning 1 graph.*Restart"):
+                load_verified(adapter, str(folder))
+            with self.assertRaisesRegex(RuntimeError, "Restart the process"):
+                load_verified(self.encoder(resident_limit=2), str(folder))
+
+    def test_profile_calls_the_requested_graph_after_every_transition(self):
+        from npu.profile_buckets import encoder_costs, measure
+
+        adapter = self.encoder(resident_limit=2)
+        adapter.tok_embeddings = torch.nn.Embedding(256, 3)
+        records = load_verified(adapter, str(self.shared_bundle()))
+        assets = {"shared_contexts": records, "supported_buckets": [8, 16],
+                  "manifest_canonical_sha256": "manifest", "checkpoint_sha256": "weights",
+                  "models": {str(b): {"sha256": adapter._graph_digest(b)} for b in self.models}}
+        agent = SimpleNamespace(model=SimpleNamespace(encoder=adapter), npu_stats=adapter.stats,
+                                fidelity_metadata=lambda: assets)
+        for session in adapter._shared_sessions.values():
+            session.run = lambda _, feeds: [feeds["inputs_embeds"]]
+        with patch("os.sched_getaffinity", return_value={6, 7}, create=True):
+            profile = measure(agent, 2)
+        self.assertEqual(profile["cpu_affinity"], [6, 7])
+        self.assertEqual(len(profile["samples"]), 8)
+        self.assertEqual(sorted(encoder_costs(profile)), [8, 16])
+        self.assertEqual(adapter.stats["npu_calls"], 10)
+        with self.assertRaisesRegex(ValueError, "fresh agent"):
+            measure(agent, 1)
+
     def test_reference_options_select_only_unique_group_members(self):
         self.assertEqual(_reference_paths(["8=a=b"], [8, 16]), {8: Path("a=b").resolve()})
         for args in (["8="], ["8"], ["24=a"], ["8=a", "08=b"]):

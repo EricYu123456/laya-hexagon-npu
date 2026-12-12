@@ -192,8 +192,11 @@ def main(argv=None):
         for label, value in report["checks"].items():
             if label == "contexts":
                 print(f"[info] resident limit {value['resident_limit']}  {value['flags']}")
+                routes = value["routing_buckets"]
+                print(f"[info] active graph lengths {routes}")
                 for row in value["graphs"]:
-                    print(f"[{row['state']}] {row['bucket']}  {row['path']}")
+                    note = " (skipped, still loads at startup)" if row["bucket"] not in routes else ""
+                    print(f"[{row['state']}] {row['bucket']}{note}  {row['path']}")
             elif label == "graph_sha256":
                 print(f"[ok] Checked {len(value)} graph files and the checkpoint")
             else:

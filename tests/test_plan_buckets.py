@@ -1,4 +1,4 @@
-"""Compare the padding planner with exhaustive deployment choices on small inputs."""
+"""Compare the padding and time planners with exhaustive deployment choices."""
 from itertools import combinations
 import unittest
 
@@ -35,6 +35,29 @@ class BucketPlannerTests(unittest.TestCase):
         self.assertEqual(plan([[10, 32]], [16, 32, 1024], 3)["buckets"], [32, 1024])
         result = plan([[10, 32]], [16, 32, 1024], 3, per_question=True)
         self.assertEqual(result["padding_positions"], 6)
+
+    def test_measured_time_can_favor_extra_padding(self):
+        requests = [[166], [51, 47], [403, 345], [380], [150, 10]]
+        costs = {56: 90, 168: 347, 192: 292, 384: 645, 448: 830, 1024: 2050}
+        for policy in (False, True):
+            for budget in range(1, len(costs) + 1):
+                result = plan(requests, list(costs), budget, per_question=policy, encoder_ns=costs)
+                choices = []
+                for k in range(1, budget + 1):
+                    for widths in combinations(costs, k):
+                        if 1024 not in widths:
+                            continue
+                        calls = [select_bucket(widths, n if policy else max(row))
+                                 for row in requests for n in row]
+                        choices.append((sum(costs[b] for b in calls), k, widths, sum(calls)))
+                best, _, selected, processed = min(choices)
+                self.assertEqual(result["estimated_encoder_ms"], best / 1e6)
+                self.assertEqual(result["buckets"], list(selected))
+                self.assertNotIn(168, selected)
+                self.assertEqual(result["processed_positions"], processed)
+        self.assertEqual(plan([[166]], list(costs), 2, keep=[168], encoder_ns=costs)["buckets"], [168, 1024])
+        for invalid in ({}, {1024: True}, {1024: 1.5}, {1024: 0}, {1024: -5}, []):
+            self.assertRaises(ValueError, plan, [[166]], [1024], 1, encoder_ns=invalid)
 
     def test_refuse_to_drop_questions_or_capacity(self):
         for data in ([], [[1], []], [[0]], [[True]], [[1.5]], [[1025]], [52]):
