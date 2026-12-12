@@ -1,0 +1,32 @@
+{
+  "power-0-1": {
+    "cgroup_peak_bytes": 3885805568,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "power-1-1": {
+    "cgroup_peak_bytes": 3727540224,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "power-1-0": {
+    "cgroup_peak_bytes": 3715485696,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "power-0-0": {
+    "cgroup_peak_bytes": 3834892288,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "power-1-10": {
+    "cgroup_peak_bytes": 3794436096,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

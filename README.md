@@ -183,6 +183,8 @@ In the [six-length test](reports/pinned-2026-12-12/), the four short graphs shar
 
 The [full transition matrix](reports/transitions-2026-12-12/) covers all 36 ordered pairs of those lengths. Selecting a resident graph took a median **0.0071 ms** over 90 changes, with zero reloads. After ten-second pauses, the three short requests ran at **1.48–2.09×** native CPU speed. The report separates session selection, encoder execution and total prediction time.
 
+With the optional [sustained performance setting](reports/power-2026-12-12/), those three requests reached **1.56–2.46×** after ten-second pauses. Only refund consistently met both the 2× speed target and the strict per-answer 1% limit. You can [recompute the measurements offline](docs/pi-latency.md#check-an-archived-resident-run-on-a-laptop) with Python and NumPy.
+
 To compare original CPU Laya and the strict NPU encoder on your Pi, run the [same-board latency benchmark](docs/pi-latency.md). It measures a complete prediction on identical requests and reports the CPU and NPU times for each case. Use the alternating request order to include the cost of switching input lengths.
 
 | Same 16 development cases / 80 decisions on the Pi | Mean case latency | Corrected 768 graph |
