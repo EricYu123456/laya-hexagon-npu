@@ -22,6 +22,22 @@ The NPU worker opened ten sessions in 10.43 seconds during its **25.16-second** 
 
 With [one second of idle time](p19-idle-1.json.gz) before each timed prediction, alarm ran in 401 ms versus 790 ms on CPU (1.97×), refund in 237 versus 638 ms (2.69×) and card routing in 431 versus 878 ms (2.04×). All four answers met the fidelity goal. The wait was outside the timer. This shorter plan changes the preceding requests, so the mixed run above is not a matched zero-delay control.
 
+## All 3,263 historical answers
+
+The [nine suites](qualification.tar.gz) each passed the original average-based thresholds. The stricter per-answer check **failed**. There were 14 different decisions and 416 answers with TV of at least 1%. Eight answers had both issues, giving **422 distinct failures**. The [recomputed mean](comparison.json) was 0.4891%, the 95th percentile was 1.5477% and the maximum was 10.15%. These are historical regression results. They cannot establish a per-answer guarantee on new traffic.
+
+| Actual question length | Answers | Decisions different from CPU | Missed either fidelity goal | Maximum TV |
+| --- | ---: | ---: | ---: | ---: |
+| 1–64 | 19 | 0 | 0 | 0.87% |
+| 65–192 | 1,619 | 4 | 235 | 7.15% |
+| 193–384 | 1,138 | 9 | 131 | 10.15% |
+| 385–768 | 403 | 1 | 49 | 6.34% |
+| 769–1024 | 84 | 0 | 7 | 5.50% |
+
+The [paired comparison](paired.json) uses the same CPU references and input tokens as the [six-graph configuration](../pinned-2026-12-12/). Two answers newly passed and none newly failed. Comparing the two NPU variants directly, one decision changed and the maximum TV between them was 0.0273%. Adding lengths and changing the decision layer made little difference to the large errors relative to native CPU Laya.
+
+All 1,593 requests used the NPU encoder. Every suite began in a fresh process, created ten sessions and evicted none. The 168-token graph received zero calls. The remaining nine graphs all handled real questions.
+
 ## Reproduce the configuration
 
 Use the [verified group workflow](../../docs/host-contexts.md), [Arm build](../../docs/arm-head.md) and [same-board benchmark](../../docs/pi-latency.md). These measurements used revision `4e6b050`. The three groups in load order were [768 and 1024](../transitions-2026-12-12/shared-long-v3/verification.json), [384, 448 and 512](extra-pinned-v9/verification.json), and [56, 168, 192, 200 and 288](../arm-2026-12-12/short-pinned-v7/verification.json). Only verification records and measurements are included. Build the graphs and contexts locally and set the paths below to your own files.
@@ -49,4 +65,13 @@ python audit_pinned.py "$d/p19-mixed.json.gz" --plan reports/evaluation-plans/pi
 python audit_pinned.py "$d/p19-idle-1.json.gz" --plan reports/evaluation-plans/pi-latency-all.json \
   --cases alarm refund card-route
 python -m unittest discover -s tests -p test_resident_report.py
+```
+
+To repeat the qualification check, extract the evidence in a fresh directory. The second audit is expected to exit nonzero with 422 failures. The normal audit checks each suite's mean TV and decision mismatch rate.
+
+```bash
+q=$(mktemp -d)
+tar -xzf reports/resident-2026-12-12/qualification.tar.gz -C "$q"
+python qualify_one_percent.py audit --output-dir "$q"
+python qualify_one_percent.py audit --output-dir "$q" --require-every-question
 ```

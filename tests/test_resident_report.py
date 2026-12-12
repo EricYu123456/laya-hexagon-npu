@@ -4,8 +4,10 @@ from pathlib import Path
 import unittest
 
 from audit_pinned import audit, read_report, selection_times
-from benchmark_fidelity import sha256_file
+from benchmark_fidelity import below_one_percent, decision_metrics, sha256_file
 from benchmark_latency import load_pinned_settings, load_plan
+from reports.compare_answers import compare, records
+from summarize_external import numeric_equal
 
 
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
@@ -16,6 +18,40 @@ SHORT = ["alarm", "refund", "card-route"]
 
 
 class ResidentReportTests(unittest.TestCase):
+    def test_qualification_matches_the_timed_candidate_and_preserves_each_input(self):
+        baseline = records(REPORTS / "pinned-2026-12-12/qualification.tar.gz")
+        candidate = records(DATA / "qualification.tar.gz")
+        paired = compare(baseline, candidate)
+        self.assertTrue(numeric_equal(paired, json.loads((DATA / "paired.json").read_text(encoding="utf-8"))))
+        counts = paired["all"]
+        self.assertEqual((counts["questions"], counts["newly_passing"], counts["newly_failing"]), (3263, 2, 0))
+        self.assertEqual((counts["after"]["mismatches"], counts["after"]["misses"]), (14, 422))
+        settings = load_pinned_settings(MIXED)
+        plan = candidate["qualification-plan.json"]
+        self.assertEqual(plan["graph_sha256_by_bucket"], settings["models"])
+        for key in ("checkpoint_sha256", "arm_head_sha256", "selected_head", "per_question",
+                    "sustained", "mapped_checkpoint", "resident_session_limit", "routing_buckets"):
+            self.assertEqual(settings[key], plan[key])
+        for group, receipt in zip(settings["shared_contexts"], plan["shared_contexts"], strict=True):
+            for key in group:
+                self.assertEqual(group[key], receipt[key])
+
+        changes, native = [], []
+        for entry in plan["suites"]:
+            run = candidate[entry["candidate"]]
+            stats = run["accelerator_stats_after_measurement"]
+            self.assertEqual((stats["session_creations"], stats["session_evictions"], stats["cpu_fallbacks"]),
+                             (10, 0, 0))
+            old = baseline[entry["candidate"]]["records"]
+            for probe, previous, current in zip(candidate[entry["suite"]], old, run["records"], strict=True):
+                native.extend(current["decisions"].values())
+                for key, question in probe["questions"].items():
+                    changes.append(decision_metrics(question, previous["output"]["answers"][key],
+                                                    current["output"]["answers"][key]))
+        self.assertEqual(sum(m["decision_mismatch"] for m in changes), 1)
+        self.assertLess(max(m["total_variation"] for m in changes), 0.000273)
+        self.assertEqual(sum(not below_one_percent(m["total_variation"]) for m in native), 416)
+
     def test_receipts_cover_every_pinned_length(self):
         settings = load_pinned_settings(MIXED)
         self.assertEqual(settings["routing_buckets"], ROUTES)

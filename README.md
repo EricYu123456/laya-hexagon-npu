@@ -12,7 +12,7 @@ The qualified graph set meets **≤1% decision mismatch and ≤1% mean total var
 
 ## Highlights
 
-The **per-answer** target is stricter than the suite averages above. The [six pinned graphs](reports/pinned-2026-12-12/) had 424 of 3,263 answers with a decision change or at least 1% TV. [Bounding residual ranges](reports/bounded-2026-12-12/) lowered that count to 404 but increased decision changes from 15 to 19. The experiment stays opt-in.
+The **per-answer** target is stricter than the suite averages above. Of 3,263 answers, [six pinned graphs](reports/pinned-2026-12-12/) had 424 with a decision change or at least 1% TV. The [ten-graph experiment](reports/resident-2026-12-12/#all-3263-historical-answers) had 422, including 14 changed decisions. [Bounding residual ranges](reports/bounded-2026-12-12/) reduced the count to 404 but changed 19 decisions. All three configurations are opt-in.
 
 - **Strict NPU encoder:** the 22-layer ModernBERT encoder runs through QNN HTP; unsupported execution fails instead of silently falling back to a CPU provider.
 - **Original input capacity:** preserves Laya's 1024-token sequence and 256-token question/head budgets, using 768- and 1024-token graphs without imposing extra truncation.
