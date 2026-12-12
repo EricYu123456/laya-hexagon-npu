@@ -177,17 +177,19 @@ All nine suites pass separately: **3,263 decisions in 1,593 requests**. The over
 
 ### Measured Latency and Memory
 
-The [short-input Pi measurements](reports/short-input-2026-12-12/) cover an experimental six-length graph set. Across 3,263 historical decisions it reproduced the deployed NPU outputs exactly. On the four performance cores, alternating between a 166-token alarm request and a two-question refund request gave **1.89×** and **2.08×** native CPU speedups, respectively. The report includes absolute times, longer requests and individual-answer differences from FP32.
+The following experiments compare complete predictions against native CPU Laya on the same four Pi performance cores. Speedups exclude startup. Workloads and configurations differ across rows. The stricter target requires at least **2×** speedup, matching decisions and **less than 1% TV on every answer**.
 
-For workloads that switch lengths frequently, [shared QNN weights](docs/host-contexts.md#keep-several-input-lengths-in-one-binary) let the service load several graphs together. In the [four-length Pi test](reports/switch-2026-12-12/), all 20 timed requests reused resident sessions. Sharing reduced the benchmark memory peak from 3.30 GiB with four independent graphs to 2.27 GiB. Complete predictions ran at 1.68–2.18× the speed of the native CPU on those requests.
+| Workload | Measured result | Main trade-off |
+| --- | --- | --- |
+| [Four short requests, 16–38 tokens](reports/arm-2026-12-12/) | 2.71–2.95×, all four met both targets | Uses the optional Arm decision layer |
+| [Seven mixed requests, ten resident graphs](reports/resident-2026-12-12/) | 1.93–2.57×, four of seven met both targets | 25.16 s startup, some jobs reached the 4 GiB memory limit |
+| [Seven mixed requests, six resident graphs](reports/pinned-2026-12-12/) | Three of seven met both targets, zero reloads in 35 predictions | 23.32 s startup, 2.13 GiB peak |
+| [All 36 pairs of six lengths](reports/transitions-2026-12-12/) | Median graph selection 0.0071 ms over 90 changes, zero reloads | End-to-end speed still depends on the destination graph |
+| [Three requests after 10 s idle](reports/power-2026-12-12/) | 1.56–2.46× with sustained mode | Only refund consistently met both targets |
 
-In the [six-length test](reports/pinned-2026-12-12/), the four short graphs shared weights and two long graphs used independent binaries. All **35 timed requests** ran without a session reload. Agent startup took 23.32 seconds and the benchmark peaked at 2.13 GiB. Three of seven cases achieved at least 2× speedup with matching decisions and less than 1% total variation on every answer. See the [setup and trade-offs](docs/host-contexts.md#pin-long-graphs-without-compiling-them-again).
+For a low-memory starting point, see the [four-graph comparison](reports/switch-2026-12-12/). Sharing weights reduced peak memory from 3.30 to 2.27 GiB. The [original short-input experiment](reports/short-input-2026-12-12/) preserved all 3,263 deployed NPU answers while running alarm and refund at 1.89× and 2.08× native CPU speed.
 
-The [full transition matrix](reports/transitions-2026-12-12/) covers all 36 ordered pairs of those lengths. Selecting a resident graph took a median **0.0071 ms** over 90 changes, with zero reloads. After ten-second pauses, the three short requests ran at **1.48–2.09×** native CPU speed. The report separates session selection, encoder execution and total prediction time.
-
-With the optional [sustained performance setting](reports/power-2026-12-12/), those three requests reached **1.56–2.46×** after ten-second pauses. Only refund consistently met both the 2× speed target and the strict per-answer 1% limit. You can [recompute the measurements offline](docs/pi-latency.md#check-an-archived-resident-run-on-a-laptop) with Python and NumPy.
-
-To compare original CPU Laya and the strict NPU encoder on your Pi, run the [same-board latency benchmark](docs/pi-latency.md). It measures a complete prediction on identical requests and reports the CPU and NPU times for each case. Use the alternating request order to include the cost of switching input lengths.
+[Build shared contexts](docs/host-contexts.md#keep-several-input-lengths-in-one-binary), [measure graph lengths on the Pi](docs/pi-latency.md#choose-between-compiled-lengths-on-the-pi) or [recompute the measurements offline](docs/pi-latency.md#check-an-archived-resident-run-on-a-laptop). The [same-board benchmark](docs/pi-latency.md) includes alternating requests, idle intervals and optional timing around the encoder.
 
 | Same 16 development cases / 80 decisions on the Pi | Mean case latency | Corrected 768 graph |
 | --- | ---: | ---: |

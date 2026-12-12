@@ -1,0 +1,20 @@
+{
+  "p19-idle-1": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 234,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "p19-mixed": {
+    "cgroup_peak_bytes": 4183461888,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v9-verify": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 1794,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

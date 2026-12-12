@@ -1,0 +1,52 @@
+# Ten resident graphs on Rubik Pi 3
+
+Four of seven [mixed requests](p19-mixed.json.gz) achieved both goals. A request must run at least twice as fast as native CPU Laya, keep every decision and stay strictly below 1% total variation (TV) for **each** answer. TV is the fraction of probability mass that moved between options. All 20 decisions matched. Six answers in three multi-question requests exceeded the TV limit. The slowest request used the 768-token graph five times.
+
+## Alternating input lengths
+
+| Request | Graph × calls | Native CPU (ms) | NPU (ms) | Speedup | Max TV | Meets both |
+| --- | ---: | ---: | ---: | ---: | ---: | :---: |
+| Alarm | 192 × 1 | 874 | 373 | 2.34× | <0.001% | Yes |
+| Refund | 56 × 2 | 583 | 230 | 2.53× | 0.060% | Yes |
+| Card routing | 200 × 1 | 1,011 | 442 | 2.29× | 0.281% | Yes |
+| Five questions | 192 × 5 | 3,910 | 1,732 | 2.26× | 1.358% | No |
+| Five questions up to 630 tokens | 768 × 5 | 16,476 | 8,531 | 1.93× | 4.574% | No |
+| Five questions up to 352 tokens | 384 × 5 | 8,144 | 3,611 | 2.26× | 1.290% | No |
+| Long action | 1024 × 1 | 6,347 | 2,467 | 2.57× | 0.810% | Yes |
+
+Both workers ran on the same board on cores 4–7, with four threads, NPU first, one warmup and five timed predictions per case in alternating order. Each speedup divides the native CPU median by the NPU median before rounding. These times include tokenization, the encoder and CPU decision layers. Startup and HTTP handling are excluded.
+
+The NPU worker opened ten sessions in 10.43 seconds during its **25.16-second** startup. There were zero reloads in 35 timed predictions. For 15 changes ending in one encoder call, median selection took 0.0116 ms (p95 0.0167 ms). The other 20 requests made several calls. For the 630-token case, the median combined time inside ONNX Runtime was 7,996 ms. Further reductions in session selection time would have little effect on that case.
+
+## Short requests after a pause
+
+With [one second of idle time](p19-idle-1.json.gz) before each timed prediction, alarm ran in 401 ms versus 790 ms on CPU (1.97×), refund in 237 versus 638 ms (2.69×) and card routing in 431 versus 878 ms (2.04×). All four answers met the fidelity goal. The wait was outside the timer. This shorter plan changes the preceding requests, so the mixed run above is not a matched zero-delay control.
+
+## Reproduce the configuration
+
+Use the [verified group workflow](../../docs/host-contexts.md), [Arm build](../../docs/arm-head.md) and [same-board benchmark](../../docs/pi-latency.md). These measurements used revision `4e6b050`. The three groups in load order were [768 and 1024](../transitions-2026-12-12/shared-long-v3/verification.json), [384, 448 and 512](extra-pinned-v9/verification.json), and [56, 168, 192, 200 and 288](../arm-2026-12-12/short-pinned-v7/verification.json). Only verification records and measurements are included. Build the graphs and contexts locally and set the paths below to your own files.
+
+```bash
+source npu/env.sh
+export LAYA_NPU_MANIFEST="$PWD/.work/ten/manifest.json"
+export LAYA_NPU_SHARED_CONTEXT="$PWD/.work/shared-long-v3:$PWD/.work/extra-pinned-v9:$PWD/.work/short-pinned-v7"
+export LAYA_NPU_RESIDENT_SESSIONS=10 LAYA_NPU_CONTEXT_CACHE=1
+export LAYA_NPU_SUSTAINED=1 LAYA_NPU_PER_QUESTION=1 LAYA_NPU_MAPPED_CHECKPOINT=1
+export LAYA_NPU_SELECTED_HEAD=1 LAYA_NPU_ARM_HEAD=1 LAYA_NPU_SKIP_BUCKETS=168
+python -m npu.doctor --require-cached
+taskset -c 4-7 python benchmark_latency.py --plan reports/evaluation-plans/pi-latency-all.json \
+  --pattern alternating --npu-first --repeats 5 --require-no-reloads --output .work/ten-mixed.json
+```
+
+The [memory counters](cgroup.json) include filesystem cache. Some jobs reached the 4 GiB limit without an out-of-memory kill. A separate 12-graph attempt failed during QNN memory allocation. Starting with the largest shared binary worked for this ten-graph configuration. Memory fit depends on the board and the groups. Skipping 168 changes routing while retaining the session and its memory.
+
+## Audit the archive on a CPU
+
+```bash
+d=reports/resident-2026-12-12
+(cd "$d" && sha256sum -c SHA256SUMS)
+python audit_pinned.py "$d/p19-mixed.json.gz" --plan reports/evaluation-plans/pi-latency-all.json
+python audit_pinned.py "$d/p19-idle-1.json.gz" --plan reports/evaluation-plans/pi-latency-all.json \
+  --cases alarm refund card-route
+python -m unittest discover -s tests -p test_resident_report.py
+```
