@@ -7,7 +7,7 @@ import json
 import math
 from pathlib import Path
 
-from benchmark_fidelity import json_hash
+from benchmark_fidelity import json_hash, summarize_values
 from benchmark_latency import (
     check_pinned_settings, compare, load_pinned_settings, load_plan, pinned_settings,
     transition_cycle, transition_summary,
@@ -115,28 +115,68 @@ def audit(data, cases, expected=None):
     return rows
 
 
+def selection_times(order):
+    """Only attribute a selection time to a change when both graph lengths are known."""
+    previous = None
+    timings = {"changed": [], "repeated": []}
+    skipped = 0
+    for row in order:
+        calls = row["bucket_calls"]
+        current = next(iter(calls)) if len(calls) == 1 else None
+        if not row["warmup"]:
+            if previous is None or current is None or calls[current] != 1 or "timing_ms" not in row:
+                skipped += 1
+            else:
+                key = "repeated" if previous == current else "changed"
+                timings[key].append(row["timing_ms"]["selection"])
+        # Aggregate counts do not reveal the last graph of a mixed request.
+        previous = current
+    return {"changed_ms": summarize_values(timings["changed"]),
+            "repeated_ms": summarize_values(timings["repeated"]), "unclassified_requests": skipped}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="JSON or JSON.gz produced by benchmark_latency.py")
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--cases", nargs="+")
+    parser.add_argument("--json", action="store_true", help="Print audited cases, startup and selection timings as JSON")
     parser.add_argument("--expect-pinned", type=Path, help="Require the same resident deployment as another report")
     parser.add_argument("--require-every-question", action="store_true",
                         help="Also fail if any case is below 2x or any answer changes decision or reaches 1% TV")
     args = parser.parse_args()
     try:
         expected = load_pinned_settings(args.expect_pinned) if args.expect_pinned else None
-        rows = audit(read_report(args.report), load_plan(args.plan, args.cases), expected)
+        report = read_report(args.report)
+        rows = audit(report, load_plan(args.plan, args.cases), expected)
+        npu = report["measurements"]["npu"]
+        startup = npu["load_seconds"]
+        if not math.isfinite(startup) or startup < 0:
+            raise ValueError("Invalid NPU startup time")
+        timing = selection_times(npu["order"])
     except (OSError, KeyError, TypeError, ValueError, IndexError, EOFError) as exc:
         parser.error(str(exc))
+    passed = sum(r["passes_every_question_and_speed"] for r in rows)
+    status = int(args.require_every_question and passed != len(rows))
+    if args.json:
+        print(json.dumps({"startup_seconds": startup, "session_loads_during_predictions": 0,
+                          "selection": timing, "cases_passing": passed, "cases": rows}, indent=2, allow_nan=False))
+        return status
     for row in rows:
         result = "PASS" if row["passes_every_question_and_speed"] else "MISS"
         print(f"{result}  {row['id']}  {row['speedup']:.3f}x  "
               f"max TV {100 * row['fidelity']['total_variation']['max']:.3f}%  "
               f"outside {len(row['questions_outside_one_percent'])}")
-    passed = sum(r["passes_every_question_and_speed"] for r in rows)
+    print(f"NPU startup {startup:.2f} seconds, excluded from prediction times.")
+    for key, label in (("changed_ms", "Graph changes"), ("repeated_ms", "Same graph")):
+        values = timing[key]
+        if values:
+            print(f"{label}  n={values['count']}  median selection {values['p50']:.5f} ms  "
+                  f"p95 {values['p95']:.5f} ms")
+    if timing["unclassified_requests"]:
+        print(f"Excluded from graph selection comparison: {timing['unclassified_requests']} timed requests")
     print(f"Consistent measurements, zero reloads. {passed}/{len(rows)} cases meet both targets.")
-    return int(args.require_every_question and passed != len(rows))
+    return status
 
 
 if __name__ == "__main__":

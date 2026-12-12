@@ -96,4 +96,6 @@ python audit_pinned.py reports/transitions-2026-12-12/transitions-six.json.gz \
 
 Supply the original `--cases` selection if the run used only part of its plan. The audit checks the schedule, pauses, individual samples, token agreement, graph calls, session counters, CPU affinity, timing breakdowns when present and transition matrix. It recomputes median speedups and per-answer probability differences. The optional reference can use a different input plan. It must identify the same pinned graphs, verification receipts and runtime settings.
 
+Add `--json` for a machine-readable summary. It separates startup from prediction and shows graph selection times after a change and after a repeat. The comparison includes only single-call destinations with stage timing and a known preceding graph. If the previous request used several graphs, aggregate counts cannot establish which one ran last. Excluded requests still count toward the speed and accuracy targets.
+
 Exit code 0 means the records are internally consistent. Add `--require-every-question` to return 1 if any case misses 2× or any answer changes decision or reaches 1% total variation. The example above has three misses. A malformed or inconsistent report exits with code 2. The check assumes trusted raw inputs and timings. It cannot authenticate the device or measure a new deployment.
