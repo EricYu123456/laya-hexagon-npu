@@ -4,7 +4,7 @@ from pathlib import Path
 from statistics import median
 import unittest
 
-from audit_pinned import audit, read_report, selection_times
+from audit_pinned import audit, read_report, selection_times, trace_summary
 from benchmark_fidelity import below_one_percent, decision_metrics, sha256_file
 from benchmark_latency import load_pinned_settings, load_plan
 from npu.plan_buckets import plan
@@ -132,6 +132,23 @@ class ResidentReportTests(unittest.TestCase):
             self.assertTrue(all(r["bucket_calls"] == {graph: 1} for r in alarm))
             times[graph] = median(r["timing_ms"]["run"] for r in alarm)
         self.assertGreater(times["168"] - times["192"], 50)
+
+    def test_traces_replay_the_same_three_answers_without_major_faults(self):
+        expected = load_pinned_settings(MIXED)
+        answers = read_report(DATA / "p19-idle-1.json.gz")["measurements"]["npu"]["records"]
+        plan = load_plan(REPORTS / "evaluation-plans/pi-latency-all.json", SHORT)
+        for delay, passed in [(0, 2), (1, 1)]:
+            data = read_report(DATA / f"p19-trace-{delay}.json.gz")
+            rows = audit(data, plan, expected)
+            self.assertEqual(sum(r["passes_every_question_and_speed"] for r in rows), passed)
+            self.assertEqual((data["idle_seconds"], data["repeats"], data["pattern"]), (delay, 5, "alternating"))
+            trace = trace_summary(data)
+            for backend in ("npu", "cpu"):
+                self.assertEqual(set(trace[backend]), set(SHORT))
+                for row in trace[backend].values():
+                    self.assertEqual((row["predictions"], row["major_faults"]), (5, 0))
+            for key in SHORT:
+                self.assertEqual(data["measurements"]["npu"]["records"][key]["result"], answers[key]["result"])
 
     def test_mixed_and_paused_requests(self):
         settings = load_pinned_settings(MIXED)

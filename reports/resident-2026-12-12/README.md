@@ -50,6 +50,21 @@ Both one-second runs used the same ten compiled graphs. Changing the graph for t
 
 With 168 skipped, increasing the pause from one to ten seconds changed the median runtime call by less than 2 ms in each case. Total prediction times increased by 16–28 ms. Only refund reached 2× after ten seconds.
 
+### Matched traces before and after the encoder
+
+Two more runs used the same alternating three-request schedule, ten resident graphs and routing past 168. The [encoder trace](../../docs/pi-latency.md#measure-switches-after-idle-periods) was enabled on **both** CPU and NPU workers. The extra timing hooks have a cost. Compare these two runs with each other. All three NPU outputs matched the untraced run exactly.
+
+| Pause | Case | Before encoder (ms) | Encoder (ms) | After encoder (ms) | Total CPU / NPU (ms) | Speedup |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [0 s](p19-trace-0.json.gz) | Alarm | 2.54 | 298.07 | 106.77 | 818 / 410 | 1.996× |
+| 0 s | Refund | 2.84 | 148.58 | 94.21 | 553 / 246 | 2.246× |
+| 0 s | Card routing | 4.23 | 328.61 | 121.41 | 933 / 455 | 2.054× |
+| [1 s](p19-trace-1.json.gz) | Alarm | 5.40 | 303.86 | 103.77 | 787 / 413 | 1.904× |
+| 1 s | Refund | 4.07 | 151.24 | 75.98 | 632 / 233 | 2.713× |
+| 1 s | Card routing | 5.14 | 333.19 | 109.90 | 889 / 447 | 1.988× |
+
+Each timing column is a separate median of five samples. The three spans describe the NPU worker. The CPU and NPU workers recorded zero major page faults during the 60 timed predictions. Work after the encoder, including the CPU decision layers, accounted for much more time than input processing. It was faster after a one-second pause in these traces. That does not explain the separate ten-second result. QNN also logged HTP architecture and power configuration warnings. The requested mode does not prove any particular clock speed. The two runs do not establish a stable 2× result for alarm or card routing.
+
 ## Switching across all ten graphs
 
 For the [encoder-only profile](p19-transitions.json.gz) we enabled 168 again. All 100 ordered pairs ran once per shuffled round, including repeats. Startup took 24.75 seconds, with 10.13 seconds spent opening sessions. Ten warmups and 300 timed calls used the NPU with **zero reloads, evictions or CPU fallbacks**. Every output matched the warmup bytes for its destination. Inputs were deterministic token IDs filling each graph. This experiment measures switching and repeatability. Accuracy and end-to-end speed require the separate comparisons to CPU Laya.
@@ -127,6 +142,10 @@ d=reports/resident-2026-12-12
 python audit_pinned.py "$d/p19-mixed.json.gz" --plan reports/evaluation-plans/pi-latency-all.json
 python audit_pinned.py "$d/p19-idle-1.json.gz" --plan reports/evaluation-plans/pi-latency-all.json \
   --cases alarm refund card-route
+for delay in 0 1; do
+  python audit_pinned.py "$d/p19-trace-$delay.json.gz" --expect-pinned "$d/p19-mixed.json.gz" \
+    --plan reports/evaluation-plans/pi-latency-all.json --cases alarm refund card-route --json
+done
 for item in tiny:short varied:mixed-questions suites:suites; do
   python audit_pinned.py "$d/p19-${item%:*}.json.gz" --expect-pinned "$d/p19-mixed.json.gz" \
     --plan "reports/evaluation-plans/pi-latency-${item#*:}.json"
