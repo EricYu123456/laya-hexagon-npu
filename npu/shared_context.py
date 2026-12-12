@@ -333,23 +333,28 @@ def _check_probe_hashes(probes):
             raise ValueError(f"Missing or invalid encoder probe evidence for bucket {key}")
 
 
+def read_verified(directory, hashes):
+    """Check the group files and probe evidence without opening a QNN session."""
+    verified = json.loads((directory / "verification.json").read_text(encoding="utf-8"))
+    report = read_build(directory, hashes)
+    record = group_record(directory)
+    if (verified["build_sha256"] != record["build_sha256"]
+            or verified["graph_sha256"] != report["graph_sha256"]
+            or set(verified["probes"]) != set(report["graph_sha256"])):
+        raise ValueError("Shared context verification does not match the build")
+    _check_probe_hashes(verified["probes"])
+    return report, record, verified["backend"]
+
+
 def load_verified(adapter, setting):
     """Pin all members of each verified group and leave other lengths to the existing LRU."""
     hashes = {bucket: adapter._graph_digest(bucket) for bucket in adapter.bucket_paths}
     records = []
     for item in setting.split(os.pathsep):
         directory = Path(item).resolve()
-        receipt = directory / "verification.json"
-        verified = json.loads(receipt.read_text(encoding="utf-8"))
-        report = read_build(directory, hashes)
-        record = group_record(directory)
-        if (verified["build_sha256"] != record["build_sha256"]
-                or verified["graph_sha256"] != report["graph_sha256"]
-                or set(verified["probes"]) != set(report["graph_sha256"])):
-            raise ValueError("Shared context verification does not match the build")
-        _check_probe_hashes(verified["probes"])
+        report, record, expected_backend = read_verified(directory, hashes)
         backend = _open_group(adapter, directory, report)
-        if backend != verified["backend"]:
+        if backend != expected_backend:
             raise ValueError("The shared context was verified on another QNN runtime")
         records.append(record)
     return records

@@ -110,6 +110,31 @@ export LAYA_NPU_SELECTED_HEAD=1
 
 This configuration pays the loading cost at startup. Check `session_creations`, `session_evictions` and per-request `session_loads` in the latency report. With all six graphs pinned, expect six creations, zero evictions and zero loads during requests. The selected head is an independent opt-in optimization. Re-run whole-model comparisons when enabling it.
 
+## Check a deployment without opening the NPU
+
+Run the setup check on the Pi with the same Python environment, model files and exported variables as the service. It reads local files and process information. It never downloads weights, registers a QNN provider, opens an inference session or writes a cache entry.
+
+```bash
+source .venv/bin/activate
+set -a
+source service.env
+set +a
+source npu/env.sh
+python -m npu.doctor
+python -m npu.doctor --json --require-cached
+```
+
+Override `--manifest` or `--model-dir` to check another build. The report lists core package versions, the FastRPC device and daemon, available memory and swap, the tightest visible cgroup limit, free disk space at the checkout, graph hashes and the expected context for each length. The cgroup limit applies to the process running the check. A service started by systemd may have a different limit.
+
+| State | Interpretation |
+| --- | --- |
+| `verified_group` | The group files, build hashes, probe receipt and backend identity agree with the deployment. |
+| `cache_present` | A nonempty native file exists at the path calculated by the inference adapter. Use `--verify-reload` during native cache preparation to check whether it actually opens. |
+| `cache_missing` | No nonempty file exists at the expected location. Check the path and prepare the cache before starting the service. |
+| `cache_disabled` | This configuration can compile during inference. Review `LAYA_NPU_CONTEXT_CACHE`. |
+
+An error returns exit status 1. Missing or disabled caches also return 1 with `--require-cached`. A successful static check cannot establish that the DSP will execute a graph or that a prediction will fit the available memory. Follow it with a real prediction and inspect the service counters.
+
 ## Test sustained performance across idle periods
 
 With every graph pinned, set `LAYA_NPU_SUSTAINED=1` to request QNN's `sustained_high_performance` mode for the running agent. The default remains `burst`. This option applies only when opening a verified set of resident contexts. It does not change the on-disk cache key for ordinary inference, rebuild a graph, or modify system power settings. Monitor temperature and power on the target device before adopting a sustained performance request.

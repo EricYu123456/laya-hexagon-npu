@@ -61,7 +61,7 @@ Keep graph paths relative to their manifests intact when copying. The qualified 
 
 ### 3. Prepare the context cache
 
-Stop an existing Laya service with `systemctl --user stop laya.service` and finish other NPU jobs before this step. Load the same configuration used by the service:
+First check the deployment files and the expected cache paths. The [offline setup check](docs/host-contexts.md#check-a-deployment-without-opening-the-npu) can run while the service is up.
 
 ```bash
 cd /home/ubuntu/laya-service
@@ -70,8 +70,15 @@ set -a
 source service.env
 set +a
 source npu/env.sh
+python -m npu.doctor
+```
+
+Resolve any reported errors before compiling. For the default native cache, stop an existing Laya service with `systemctl --user stop laya.service` and finish other NPU jobs before running the following commands in the same shell.
+
+```bash
 python npu/compile_contexts.py \
   --manifest "$LAYA_NPU_MANIFEST" --verify-reload
+python -m npu.doctor --require-cached
 ```
 
 Initial context preparation must run **outside the service's 4 GiB cgroup**. The measured compile-and-reload commands took about 21 minutes for 768 and 83 minutes for 1024, with peak process RSS of **6.54 GiB and 6.59 GiB**. The 1024 build used temporary swap; it was removed before qualification. These are compilation measurements, not steady service memory. See [deployment preparation and rollback](docs/deployment.md).
