@@ -67,3 +67,17 @@ done
 ```
 
 Shorter graphs can change the numerical result. Set the same policy when preparing a [new qualification](one-percent-qualification.md). Its frozen plan includes the policy and the verified context receipts. The audit checks the per-request bucket counts, session creations and evictions against the selected policy.
+
+### Check an archived resident run on a laptop
+
+Python and NumPy are sufficient to recompute a pinned comparison. You can run this example from the repository root without downloading weights or loading QNN.
+
+```bash
+python audit_pinned.py reports/transitions-2026-12-12/transitions-six.json.gz \
+  --plan reports/evaluation-plans/pi-latency-transitions.json \
+  --expect-pinned reports/pinned-2026-12-12/six-mixed-v4.json.gz
+```
+
+Supply the original `--cases` selection if the run used only part of its plan. The audit checks the schedule, pauses, individual samples, token agreement, graph calls, session counters, CPU affinity, timing breakdowns when present and transition matrix. It recomputes median speedups and per-answer probability differences. The optional reference can use a different input plan. It must identify the same pinned graphs, verification receipts and runtime settings.
+
+Exit code 0 means the records are internally consistent. Add `--require-every-question` to return 1 if any case misses 2× or any answer changes decision or reaches 1% total variation. The example above has three misses. A malformed or inconsistent report exits with code 2. The check assumes trusted raw inputs and timings. It cannot authenticate the device or measure a new deployment.

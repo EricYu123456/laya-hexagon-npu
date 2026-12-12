@@ -1,0 +1,140 @@
+"""Recompute an archived resident-graph latency comparison without a Pi or model weights."""
+import argparse
+from collections import Counter, defaultdict
+import gzip
+import itertools
+import json
+import math
+from pathlib import Path
+
+from benchmark_fidelity import json_hash
+from benchmark_latency import (
+    check_pinned_settings, compare, load_pinned_settings, load_plan, pinned_settings,
+    transition_cycle, transition_summary,
+)
+from benchmark_probes import expected_bucket_calls
+
+
+def read_report(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def schedule(ids, pattern, repeats):
+    if pattern == "steady":
+        for key in ids:
+            yield key, True
+            for _ in range(repeats):
+                yield key, False
+    elif pattern in {"alternating", "transitions"}:
+        for key in ids:
+            yield key, True
+        for index in range(repeats):
+            for key in transition_cycle(ids, index) if pattern == "transitions" else ids:
+                yield key, False
+    else:
+        raise ValueError("Unknown prediction order")
+
+
+def check_samples(worker, ids, pattern, repeats, idle):
+    """Reconstruct the per-case samples in execution order on each backend."""
+    if set(worker["records"]) != set(ids):
+        raise ValueError("Report and requested plan cover different cases")
+    samples = defaultdict(list)
+    for expected, row in itertools.zip_longest(schedule(ids, pattern, repeats), worker["order"]):
+        if row is None or expected != (row["case"], row["warmup"]):
+            raise ValueError("Missing, extra or misordered prediction")
+        if row.get("idle_seconds", 0) != (0 if row["warmup"] else idle):
+            raise ValueError("Inconsistent pause before prediction")
+        elapsed = row["elapsed_ms"]
+        if not math.isfinite(elapsed) or elapsed <= 0:
+            raise ValueError("Invalid prediction time")
+        samples[row["case"]].append(elapsed)
+    for key, record in worker["records"].items():
+        if samples[key] != [record["first_predict_ms"], *record["samples_ms"]]:
+            raise ValueError(f"Elapsed times differ from samples for {key}")
+
+
+def check_encoder(npu):
+    assets, counters = npu["assets"], npu["counters"]
+    if counters["cpu_fallbacks"] or counters["backend_fingerprint"]["cpu_ep_fallback"] is not False:
+        raise ValueError("CPU encoder fallback detected or allowed")
+    if npu["model_files"]["model.safetensors"]["sha256"] != assets["checkpoint_sha256"]:
+        raise ValueError("NPU checkpoint differs from the benchmark")
+    enabled = assets.get("per_question", False)
+    if enabled is not counters.get("per_question", False):
+        raise ValueError("Inconsistent per-question routing")
+    counts = Counter()
+    for row in npu["order"]:
+        tokens = npu["records"][row["case"]]["tokens"]
+        expected = expected_bucket_calls(tokens, assets["supported_buckets"], per_question=enabled)
+        if row["bucket_calls"] != expected:
+            raise ValueError(f"Unexpected NPU graph for {row['case']}")
+        counts.update(expected)
+        if row["session_loads"] or row["session_load_ms"]:
+            raise ValueError("NPU session loaded during a prediction")
+        if "timing_ms" in row:
+            parts = row["timing_ms"]
+            if (set(parts) != {"selection", "input", "run", "output", "other"} or min(parts.values()) < 0
+                    or not math.isclose(sum(parts.values()), row["elapsed_ms"], abs_tol=1e-6)):
+                raise ValueError("Inconsistent timing breakdown")
+    if dict(counts) != counters["bucket_calls"] or sum(counts.values()) != counters["npu_calls"]:
+        raise ValueError("Aggregate NPU calls differ from recorded predictions")
+
+
+def audit(data, cases, expected=None):
+    """Check the recorded evidence for internal consistency against a separate input plan."""
+    cpu, npu = (data["measurements"][name] for name in ("cpu", "npu"))
+    if (cpu["module"] != "laya" or cpu["cpu_affinity"] != npu["cpu_affinity"]
+            or sorted(data["backend_order"]) != ["cpu", "npu"]):
+        raise ValueError("Expected original Laya and NPU workers with the same CPU affinity")
+    settings = pinned_settings(npu["assets"], npu["counters"])
+    if expected is not None:
+        check_pinned_settings(npu["assets"], npu["counters"], expected)
+    if ("expected_pinned_settings_sha256" in data
+            and data["expected_pinned_settings_sha256"] != json_hash(settings)):
+        raise ValueError("Recorded pinned settings digest differs")
+    repeats, idle, pattern = data["repeats"], data.get("idle_seconds", 0), data["pattern"]
+    if type(repeats) is not int or repeats < 1 or not math.isfinite(idle) or idle < 0:
+        raise ValueError("Invalid repeat count or pause")
+    for worker in (cpu, npu):
+        check_samples(worker, [c["id"] for c in cases], pattern, repeats, idle)
+    check_encoder(npu)
+    if data.get("measured_session_loads", 0):
+        raise ValueError("Expected no measured session loads")
+    if pattern == "transitions" and transition_summary(npu, repeats) != data["transitions"]:
+        raise ValueError("Recorded transition matrix differs")
+    rows = compare(cases, cpu, npu)
+    if (rows != data["summary"] or data["all_selected_pass"] != all(row["passes"] for row in rows)
+            or data["all_questions_and_speed_pass"] != all(row["passes_every_question_and_speed"] for row in rows)):
+        raise ValueError("Recorded speed or fidelity summary differs")
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path, help="JSON or JSON.gz produced by benchmark_latency.py")
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--cases", nargs="+")
+    parser.add_argument("--expect-pinned", type=Path, help="Require the same resident deployment as another report")
+    parser.add_argument("--require-every-question", action="store_true",
+                        help="Also fail if any case is below 2x or any answer changes decision or reaches 1% TV")
+    args = parser.parse_args()
+    try:
+        expected = load_pinned_settings(args.expect_pinned) if args.expect_pinned else None
+        rows = audit(read_report(args.report), load_plan(args.plan, args.cases), expected)
+    except (OSError, KeyError, TypeError, ValueError, IndexError, EOFError) as exc:
+        parser.error(str(exc))
+    for row in rows:
+        result = "PASS" if row["passes_every_question_and_speed"] else "MISS"
+        print(f"{result}  {row['id']}  {row['speedup']:.3f}x  "
+              f"max TV {100 * row['fidelity']['total_variation']['max']:.3f}%  "
+              f"outside {len(row['questions_outside_one_percent'])}")
+    passed = sum(r["passes_every_question_and_speed"] for r in rows)
+    print(f"Consistent measurements, zero reloads. {passed}/{len(rows)} cases meet both targets.")
+    return int(args.require_every_question and passed != len(rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
