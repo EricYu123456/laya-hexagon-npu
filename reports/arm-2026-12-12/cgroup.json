@@ -1,0 +1,26 @@
+{
+  "v11-arm-0": {
+    "cgroup_peak_bytes": 2996211712,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v11-arm-1": {
+    "cgroup_peak_bytes": 3930877952,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v11-tiny": {
+    "cgroup_peak_bytes": 3645419520,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v11-verify": {
+    "cgroup_peak_bytes": 1629761536,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

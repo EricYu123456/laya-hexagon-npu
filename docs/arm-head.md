@@ -1,5 +1,7 @@
 # Experimental Arm decision layer
 
+On the Rubik Pi 3 the [matched comparison](../reports/arm-2026-12-12/) saved 18–26 ms per prediction across three requests. Four shorter examples ran at 2.71–2.95× native CPU speed with this option enabled.
+
 Laya uses a CPU decision head after the NPU encoder. In the first of its two Transformer layers, the optional Arm implementation splits the four large linear projections into blocks of 128 input features. Each block uses an Arm KleidiAI FP16 kernel. The code adds partial dot products in FP32 and includes the bias once. Attention, normalization, residual additions, the selected final layer and scoring stay in FP32.
 
 This can change the returned probabilities and decisions. The default is off. Use the same setting for measurement, qualification and any service replay. The graph cache is unaffected. A qualification using the full FP32 head cannot qualify this variant.
