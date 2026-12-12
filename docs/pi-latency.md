@@ -52,6 +52,22 @@ For each NPU prediction, `timing_ms` splits elapsed time into session selection 
 
 Set `LAYA_NPU_SELECTED_HEAD=1` to evaluate a shorter final step in the FP32 CPU decision head. Laya reads the summary token at position zero and the option markers from the last Transformer layer. This setting computes those query rows while keeping all input keys and values available to attention. Upstream Laya still scores the options and formats its answers. The original full head is the default. Different FP32 kernel reduction orders can change the last digits, so run the fidelity qualification with the same setting. New qualification plans record the head choice, its code hash when enabled, and the resident-session limit.
 
+### Choose lengths before compiling
+
+Start with a representative sample of your own traffic. Record one JSON array per request inside a top-level array. Each number is the length **after tokenization** of one question including its context and markers. Keep repeated requests to preserve their frequency. There is no need to include question text or answers.
+
+```bash
+mkdir -p .work
+printf '%s\n' '[[51,47],[166],[403,379,377,346,370]]' > .work/lengths.json
+python -m npu.plan_buckets .work/lengths.json \
+  --candidates 56 168 192 256 352 384 448 640 768 1024 \
+  --max-graphs 6 --keep 768 --per-question
+```
+
+The example selects **56, 168, 384, 448, 768 and 1024**. The eight questions contain 2,139 tokens. With per-question routing the selected graphs process 2,264 positions, including 125 padding positions. Omit `--per-question` to model the default policy. It needs 381 padding positions on this sample and uses only five slots.
+
+The planner minimizes total processed positions under the graph budget. Each selected length covers the questions longer than its predecessor and no longer than itself. The planner tries each possible preceding length and keeps the least expensive combination for each slot count. It always retains 1024. Use `--keep` for any other required capacity. The candidate lengths describe graphs you can build. A recommendation does not establish HTP compatibility, memory fit, output fidelity or real elapsed time. Verify all four on the Pi. Keep planning inputs separate from qualification data.
+
 ### Different lengths within one request
 
 By default, all questions in a request use the smallest graph that fits the longest question. For example, lengths 403, 379, 377, 346 and 370 all use a 768-token graph in the six-length setup. With `LAYA_NPU_PER_QUESTION=1`, only the first question uses 768. The other four use 384. Laya receives the same padded output layout in the original question order.
