@@ -185,6 +185,7 @@ The following experiments compare complete predictions against native CPU Laya o
 | [Seven mixed requests, ten resident graphs](reports/resident-2026-12-12/) | 1.93–2.57×, four of seven met both targets | 25.16 s startup, some jobs reached the 4 GiB memory limit |
 | [Seven mixed requests, six resident graphs](reports/pinned-2026-12-12/) | Three of seven met both targets, zero reloads in 35 predictions | 23.32 s startup, 2.13 GiB peak |
 | [All 36 pairs of six lengths](reports/transitions-2026-12-12/) | Median graph selection 0.0071 ms over 90 changes, zero reloads | End-to-end speed still depends on the destination graph |
+| [All 100 pairs of ten lengths](reports/resident-2026-12-12/#switching-across-all-ten-graphs) | Median graph selection 0.0247 ms over 270 changes, zero reloads | Synthetic encoder inputs, 24.75 s startup |
 | [Three requests after 10 s idle](reports/power-2026-12-12/) | 1.56–2.46× with sustained mode | Only refund consistently met both targets |
 
 For a low-memory starting point, see the [four-graph comparison](reports/switch-2026-12-12/). Sharing weights reduced peak memory from 3.30 to 2.27 GiB. The [original short-input experiment](reports/short-input-2026-12-12/) preserved all 3,263 deployed NPU answers while running alarm and refund at 1.89× and 2.08× native CPU speed.

@@ -38,7 +38,52 @@ The [nine fixed samples](p19-suites.json.gz) include one request from each histo
 
 ## Short requests after a pause
 
-With [one second of idle time](p19-idle-1.json.gz) before each timed prediction, alarm ran in 401 ms versus 790 ms on CPU (1.97×), refund in 237 versus 638 ms (2.69×) and card routing in 431 versus 878 ms (2.04×). All four answers met the fidelity goal. The wait was outside the timer. This shorter plan changes the preceding requests, so the mixed run above is not a matched zero-delay control.
+Both workers waited before each measured prediction, outside the timer. All four answers met the fidelity goal and the NPU returned the same answers and token usage across these three runs. Cells give CPU / NPU median time in milliseconds and the speedup before rounding.
+
+| Pause and routing | Alarm | Refund | Card routing |
+| --- | ---: | ---: | ---: |
+| [1 s, all lengths](p19-aligned-control.json.gz) | 785 / 463 (1.69×) | 657 / 246 (2.67×) | 865 / 454 (1.91×) |
+| [1 s, skip 168](p19-idle-1.json.gz) | 790 / 401 (1.97×) | 638 / 237 (2.69×) | 878 / 431 (2.04×) |
+| [10 s, skip 168](p19-idle-10.json.gz) | 755 / 423 (1.78×) | 595 / 252 (2.36×) | 862 / 459 (1.88×) |
+
+Both one-second runs used the same ten compiled graphs. Changing the graph for the 166-token alarm from 168 to 192 cut its median time inside ONNX Runtime from **351.21 to 298.39 ms**. End-to-end time fell by 62.47 ms. Refund and card routing kept their original graphs. Their runtime medians changed by less than 2 ms, but their complete predictions also varied by 9–22 ms. The whole end-to-end difference cannot be assigned to graph length alone.
+
+With 168 skipped, increasing the pause from one to ten seconds changed the median runtime call by less than 2 ms in each case. Total prediction times increased by 16–28 ms. Only refund reached 2× after ten seconds.
+
+## Switching across all ten graphs
+
+For the [encoder-only profile](p19-transitions.json.gz) we enabled 168 again. All 100 ordered pairs ran once per shuffled round, including repeats. Startup took 24.75 seconds, with 10.13 seconds spent opening sessions. Ten warmups and 300 timed calls used the NPU with **zero reloads, evictions or CPU fallbacks**. Every output matched the warmup bytes for its destination. Inputs were deterministic token IDs filling each graph. This experiment measures switching and repeatability. Accuracy and end-to-end speed require the separate comparisons to CPU Laya.
+
+| Host graph selection | Calls | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Change length | 270 | 0.02469 ms | 0.02844 ms | 0.07578 ms |
+| Repeat length | 30 | 0.02305 ms | 0.02772 ms | 0.06823 ms |
+
+The following medians include selection, input handling, ONNX Runtime, validation and copying. Each destination has 27 samples after a change and only three after a repeat. For example, 1024 → 56 took 80.05 ms and 56 → 56 took 79.44 ms. Timing variation can exceed the difference between those medians.
+
+| Destination | After another length (ms) | After the same length (ms) |
+| ---: | ---: | ---: |
+| 56 | 80.12 | 79.44 |
+| 168 | 356.30 | 357.47 |
+| 192 | 302.45 | 302.73 |
+| 200 | 335.72 | 338.81 |
+| 288 | 484.12 | 486.06 |
+| 384 | 666.95 | 665.57 |
+| 448 | 817.52 | 823.91 |
+| 512 | 1,156.96 | 1,160.18 |
+| 768 | 1,592.69 | 1,589.50 |
+| 1024 | 2,271.54 | 2,278.30 |
+
+The [length planner](../../docs/pi-latency.md#choose-between-compiled-lengths-on-the-pi) can replay these medians. For the three short request lengths and a budget of four slots, it selects 56, 192, 200 and 1024. Planning from padding alone selects 168 in place of 192. This illustrates why the skip option is useful.
+
+```bash
+mkdir -p .work
+profile=reports/resident-2026-12-12/p19-transitions.json.gz
+python -m npu.profile_buckets --summarize "$profile"
+printf '%s\n' '[[166],[51,47],[199]]' > .work/example-ten-lengths.json
+python -m npu.plan_buckets .work/example-ten-lengths.json --per-question --max-graphs 4 \
+  --candidates 56 168 192 200 288 384 448 512 768 1024 --profile "$profile"
+```
 
 ## All 3,263 historical answers
 

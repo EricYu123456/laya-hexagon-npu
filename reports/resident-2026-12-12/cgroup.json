@@ -29,6 +29,24 @@
     "oom": 0,
     "oom_kill": 0
   },
+  "p19-idle-10": {
+    "cgroup_peak_bytes": 4114128896,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "p19-aligned-control": {
+    "cgroup_peak_bytes": 4055121920,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "p19-transitions": {
+    "cgroup_peak_bytes": 4001058816,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
   "v9-verify": {
     "cgroup_peak_bytes": 4294967296,
     "max": 1794,

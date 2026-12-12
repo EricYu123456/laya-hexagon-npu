@@ -1,11 +1,14 @@
 """Replay the Rubik Pi ten-session measurements with the standard library and NumPy."""
 import json
 from pathlib import Path
+from statistics import median
 import unittest
 
 from audit_pinned import audit, read_report, selection_times
 from benchmark_fidelity import below_one_percent, decision_metrics, sha256_file
 from benchmark_latency import load_pinned_settings, load_plan
+from npu.plan_buckets import plan
+from npu.profile_buckets import encoder_costs, read_profile, summarize
 from reports.compare_answers import compare, records
 from summarize_external import numeric_equal
 
@@ -94,11 +97,48 @@ class ResidentReportTests(unittest.TestCase):
                 if name == "varied":
                     self.assertTrue(all(len(r["bucket_calls"]) == 2 for r in npu["order"]))
 
+    def test_all_directed_transitions_with_no_skips(self):
+        run = read_profile(DATA / "p19-transitions.json.gz")
+        self.assertEqual(run["settings"], load_pinned_settings(DATA / "p19-aligned-control.json.gz"))
+        self.assertEqual(run["rounds"], 3)
+        self.assertEqual(run["cpu_affinity"], [4, 5, 6, 7])
+        self.assertEqual(set(run["output_sha256"]), set(run["settings"]["models"]))
+        metrics = summarize(run)
+        changed = metrics["selection_ms"]["changed"]
+        self.assertEqual(changed["count"], 270)
+        self.assertEqual(metrics["selection_ms"]["repeated"]["count"], 30)
+        self.assertAlmostEqual(changed["p50"], 0.024687)
+        self.assertAlmostEqual(changed["p95"], 0.02844175)
+        times = encoder_costs(run)
+        self.assertLess(times[192], times[168])
+        result = plan([[166], [51, 47], [199]], list(times), 4, encoder_ns=times, per_question=True)
+        self.assertEqual(result["buckets"], [56, 192, 200, 1024])
+
+    def test_skip_control_uses_the_same_ten_sessions_and_answers(self):
+        plan = load_plan(REPORTS / "evaluation-plans/pi-latency-all.json", SHORT)
+        expected = load_pinned_settings(MIXED)
+        answers = read_report(DATA / "p19-idle-1.json.gz")["measurements"]["npu"]["records"]
+        times = {}
+        for mode, graph in [("idle-1", "192"), ("aligned-control", "168")]:
+            data = read_report(DATA / f"p19-{mode}.json.gz")
+            if graph == "168":
+                expected.pop("routing_buckets")
+            audit(data, plan, expected)
+            self.assertEqual((data["repeats"], data["idle_seconds"], data["pattern"]), (5, 1, "alternating"))
+            npu = data["measurements"]["npu"]
+            for key in SHORT:
+                self.assertEqual(npu["records"][key]["result"], answers[key]["result"])
+            alarm = [r for r in npu["order"] if r["case"] == "alarm" and not r["warmup"]]
+            self.assertTrue(all(r["bucket_calls"] == {graph: 1} for r in alarm))
+            times[graph] = median(r["timing_ms"]["run"] for r in alarm)
+        self.assertGreater(times["168"] - times["192"], 50)
+
     def test_mixed_and_paused_requests(self):
         settings = load_pinned_settings(MIXED)
         for name, subset, delay, passing, changed in [
             ("mixed", [], 0, [*SHORT, "long-action"], 15),
             ("idle-1", SHORT, 1, ["refund", "card-route"], 10),
+            ("idle-10", SHORT, 10, ["refund"], 10),
         ]:
             with self.subTest(run=name):
                 data = read_report(DATA / f"p19-{name}.json.gz")
