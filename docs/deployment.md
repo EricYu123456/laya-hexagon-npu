@@ -106,6 +106,15 @@ The HTTP verifier checks invalid-input rejection, exact replay of standalone
 NPU outputs, token usage, per-request NPU counters, both bucket transitions, and
 zero CPU fallbacks or cache misses. Its requests fit the API's four-question,
 16,000-character limits; use the CLI for five-question benchmark cases.
+
+For a [fully resident configuration](host-contexts.md#pin-long-graphs-without-compiling-them-again),
+use the reference and matching NPU result from that configuration's own
+qualification. Add `--require-no-reloads` to the verification command and use
+a fresh output file. Run it against an isolated service with no other clients.
+The verifier checks session creation, eviction and load-time counters after
+warmup, around each HTTP prediction and at the end. It also checks the total
+number of encoder calls. A successful report includes `no_reloads_verified: true`.
+The default single-session service can reload graphs when input lengths change.
 `integration_passed` (also exposed as `passed`) describes those integration checks;
 `development_fidelity_passed` independently reports the verifier's supplementary
 fidelity gate. Neither flag substitutes for the complete one-percent audit.

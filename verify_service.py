@@ -55,6 +55,16 @@ def health(base, timeout):
     return body
 
 
+def session_counters(snapshot):
+    values = {}
+    for key in ('session_creations', 'session_evictions', 'session_load_ns'):
+        value = snapshot.get(key)
+        if type(value) is not int or value < int(key == 'session_creations'):
+            raise ValueError(f'Missing or invalid session counter: {key}')
+        values[key] = value
+    return values
+
+
 def delta(before, after):
     counts = {str(key): value - before['bucket_calls'].get(str(key), 0)
               for key, value in after['bucket_calls'].items()
@@ -127,6 +137,8 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--ready-timeout', type=float, default=300)
+    parser.add_argument('--require-no-reloads', action='store_true',
+                        help='Require stable session creation, eviction and load-time counters after readiness')
     args = parser.parse_args(argv)
     if args.output.exists() or args.timeout <= 0 or args.ready_timeout <= 0:
         parser.error('Use a fresh output and positive timeouts')
@@ -151,6 +163,16 @@ def main(argv=None):
                     raise RuntimeError('Service readiness deadline expired') from error
                 time.sleep(1)
         report['health_before'] = first
+        if args.require_no_reloads:
+            report['no_reloads_verified'] = False
+            initial_sessions = session_counters(first)
+
+        def observe():
+            current = health(args.base_url, args.timeout)
+            if args.require_no_reloads and session_counters(current) != initial_sessions:
+                raise ValueError('Session counters changed during HTTP replay')
+            return current
+
         per_question = first.get('per_question', False)
         if expected is not None and (expected['candidate_assets'].get('per_question', False) is not per_question
                                      or expected['candidate_assets'].get('sustained', False) is not first.get('sustained', False)
@@ -166,9 +188,9 @@ def main(argv=None):
             {'state': 'test', 'questions': {str(i): {'type': 'noul', 'instructions': 'Determine.'} for i in range(5)}},
         ]
         for body in invalid:
-            before = health(args.base_url, args.timeout)
+            before = observe()
             status, answer, elapsed = http_json(args.base_url, '/predict', body, args.timeout)
-            after = health(args.base_url, args.timeout)
+            after = observe()
             changes = delta(before, after)
             passed = status == 422 and changes['npu_calls'] == 0 and not changes['bucket_calls']
             report['invalid_requests'].append({'http_status': status, 'elapsed_ms': elapsed,
@@ -177,7 +199,7 @@ def main(argv=None):
                 raise ValueError('Invalid HTTP input was not rejected before NPU inference')
         metrics, buckets_seen = [], []
         for position, (probe, original) in enumerate(zip(suite, reference['records'])):
-            before = health(args.base_url, args.timeout)
+            before = observe()
             routes = first.get('routing_buckets', first['supported_buckets'])
             counts = expected_bucket_calls(original['tokens'], routes, per_question=per_question)
             bucket = max(map(int, counts))
@@ -185,7 +207,7 @@ def main(argv=None):
                                                {k: probe[k] for k in ['state', 'questions']}, args.timeout)
             if status != 200:
                 raise ValueError(f"HTTP{status} for {probe['id']}: {answer}")
-            after = health(args.base_url, args.timeout)
+            after = observe()
             changes = delta(before, after)
             correct_delta = (changes['npu_calls'] == len(probe['questions']) and
                              changes['bucket_calls'] == counts and
@@ -211,7 +233,11 @@ def main(argv=None):
             any(a < 1024 and b == 1024 for a, b in transitions)
             and any(a == 1024 and b < 1024 for a, b in transitions))
         report['overall'] = summarize_decisions(metrics)
-        report['health_after'] = health(args.base_url, args.timeout)
+        report['health_after'] = observe()
+        if args.require_no_reloads:
+            if report['health_after']['npu_calls'] - first['npu_calls'] != sum(len(p['questions']) for p in suite):
+                raise ValueError('Unexpected NPU activity or server restart during HTTP replay')
+            report['no_reloads_verified'] = True
         report['development_fidelity_passed'] = (report['overall']['decision_error_percent'] <= 5 and
                                                 report['overall']['total_variation']['mean'] <= .05)
         report['runtime_checks_passed'] = report['long_short_transition_verified']

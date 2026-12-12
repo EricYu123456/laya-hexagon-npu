@@ -58,7 +58,7 @@ class ServiceVerifierTests(unittest.TestCase):
         self.health['bucket_calls'][bucket] = self.health['bucket_calls'].get(bucket, 0) + 1
         return 200, {**copy.deepcopy(self.npu_records[index]['output']), 'elapsed_ms': 1.0, 'checkpoint': 'multilingual'}, 1.5
 
-    def run_verifier(self, expected=True):
+    def run_verifier(self, expected=True, no_reloads=False):
         for name, data in [('suite', self.suite), ('reference', self.reference)]:
             (self.root / f'{name}.json').write_text(json.dumps(data), encoding='utf-8')
         self.expected.setdefault('reference_sha256', sha256_file(self.root/'reference.json'))
@@ -67,6 +67,8 @@ class ServiceVerifierTests(unittest.TestCase):
                 '--output', str(self.root/'output.json'), '--ready-timeout', '.001']
         if expected:
             args += ['--expected-npu', str(self.root/'expected.json')]
+        if no_reloads:
+            args.append('--require-no-reloads')
         with patch.object(verifier, 'http_json', side_effect=self.fake_http), contextlib.redirect_stdout(io.StringIO()):
             code = verifier.main(args)
         return code, json.loads((self.root/'output.json').read_text(encoding='utf-8'))
@@ -82,6 +84,33 @@ class ServiceVerifierTests(unittest.TestCase):
         self.assertEqual(report['health_after']['npu_calls'], 4)
         self.assertEqual(len(report['invalid_requests']), 5)
         self.assertTrue(all(r['http_status'] == 422 and r['accelerator_delta']['npu_calls'] == 0 for r in report['invalid_requests']))
+
+    def test_stable_resident_sessions_verified(self):
+        self.health.update(session_creations=2, session_evictions=0, session_load_ns=100)
+        code, report = self.run_verifier(no_reloads=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(report['no_reloads_verified'])
+
+    def test_missing_load_counters_are_not_evidence_of_zero_reloads(self):
+        code, report = self.run_verifier(no_reloads=True)
+        self.assertEqual(code, 1)
+        self.assertFalse(report['no_reloads_verified'])
+        self.assertIn('session_creations', report['error'])
+
+    def test_reload_rejected_even_if_answers_match(self):
+        self.health.update(session_creations=2, session_evictions=0, session_load_ns=100)
+        original = self.fake_http
+
+        def reload_on_long(base, endpoint, body=None, timeout=120):
+            if body and body['state'] == 'long':
+                self.health['session_creations'] += 1
+            return original(base, endpoint, body, timeout)
+
+        self.fake_http = reload_on_long
+        code, report = self.run_verifier(no_reloads=True)
+        self.assertEqual(code, 1)
+        self.assertFalse(report['no_reloads_verified'])
+        self.assertIn('Session counters changed', report['error'])
 
     def test_short_graphs_can_prove_transitions_in_both_directions(self):
         self.short_bucket = '64'
