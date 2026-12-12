@@ -18,6 +18,24 @@ Both workers ran on the same board on cores 4–7, with four threads, NPU first,
 
 The NPU worker opened ten sessions in 10.43 seconds during its **25.16-second** startup. There were zero reloads in 35 timed predictions. For 15 changes ending in one encoder call, median selection took 0.0116 ms (p95 0.0167 ms). The other 20 requests made several calls. For the 630-token case, the median combined time inside ONNX Runtime was 7,996 ms. Further reductions in session selection time would have little effect on that case.
 
+## Short inputs and questions of different lengths
+
+The [four short cases](p19-tiny.json.gz) all passed. The [mixed-question cases](p19-varied.json.gz) each used two resident graphs within one prediction. All three exceeded 2× but two had answers with TV above 1%. These runs used the same settings as the seven-case run, with five samples per case.
+
+| Request | Tokens per question | CPU / NPU (ms) | Speedup | Max TV |
+| --- | --- | ---: | ---: | ---: |
+| English | 36 | 362 / 142 | 2.54× | <0.001% |
+| Chinese | 38 | 371 / 143 | 2.60× | 0.550% |
+| Choice | 30 | 350 / 140 | 2.50× | 0.220% |
+| Single option | 16 | 341 / 136 | 2.51× | <0.001% |
+| Trace review | 186, 155, 189, 205, 192 | 4,503 / 1,849 | 2.44× | 1.350% |
+| Customer, shorter | 403, 379, 377, 346, 370 | 9,720 / 3,738 | 2.60× | 0.650% |
+| Customer, longer | 416, 392, 390, 359, 383 | 10,136 / 4,059 | 2.50× | 1.460% |
+
+The longer customer request used the 448 graph three times and 384 twice. The [earlier six-graph configuration](../routing-2026-12-12/) used 768 for the three larger questions and took 6,702 ms on the NPU. Multiple runtime settings changed, so the 2,643 ms reduction cannot be attributed to one change alone.
+
+The [nine fixed samples](p19-suites.json.gz) include one request from each historical suite. With three repetitions per case, all ran at 2.21–3.23× native speed. Seven met the strict fidelity goal. The long-input and Traditional Chinese MASSIVE examples had maximum TV of 1.02% and 1.82%. This timing sample does not measure speed across all 1,593 requests.
+
 ## Short requests after a pause
 
 With [one second of idle time](p19-idle-1.json.gz) before each timed prediction, alarm ran in 401 ms versus 790 ms on CPU (1.97×), refund in 237 versus 638 ms (2.69×) and card routing in 431 versus 878 ms (2.04×). All four answers met the fidelity goal. The wait was outside the timer. This shorter plan changes the preceding requests, so the mixed run above is not a matched zero-delay control.
@@ -64,6 +82,10 @@ d=reports/resident-2026-12-12
 python audit_pinned.py "$d/p19-mixed.json.gz" --plan reports/evaluation-plans/pi-latency-all.json
 python audit_pinned.py "$d/p19-idle-1.json.gz" --plan reports/evaluation-plans/pi-latency-all.json \
   --cases alarm refund card-route
+for item in tiny:short varied:mixed-questions suites:suites; do
+  python audit_pinned.py "$d/p19-${item%:*}.json.gz" --expect-pinned "$d/p19-mixed.json.gz" \
+    --plan "reports/evaluation-plans/pi-latency-${item#*:}.json"
+done
 python -m unittest discover -s tests -p test_resident_report.py
 ```
 

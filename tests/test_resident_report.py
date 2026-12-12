@@ -73,6 +73,27 @@ class ResidentReportTests(unittest.TestCase):
             self.assertEqual(verified["graph_sha256"], graphs)
             self.assertEqual(set(verified["probes"]), set(graphs))
 
+    def test_short_input_mixed_questions_and_fixed_suite_samples(self):
+        settings = load_pinned_settings(MIXED)
+        for name, plan, repeats, misses in [
+            ("tiny", "short", 5, []),
+            ("suites", "suites", 3, ["long-input", "massive-zh-TW"]),
+            ("varied", "mixed-questions", 5, ["tracing", "customer-long"]),
+        ]:
+            with self.subTest(run=name):
+                data = read_report(DATA / f"p19-{name}.json.gz")
+                cases = load_plan(REPORTS / f"evaluation-plans/pi-latency-{plan}.json", [])
+                rows = audit(data, cases, settings)
+                self.assertTrue(all(row["speedup"] >= 2 for row in rows))
+                self.assertFalse(any(row["fidelity"]["decision_mismatches"] for row in rows))
+                self.assertEqual([r["id"] for r in rows if r["questions_outside_one_percent"]], misses)
+                self.assertEqual((data["pattern"], data["repeats"], data["idle_seconds"]),
+                                 ("alternating", repeats, 0))
+                npu = data["measurements"]["npu"]
+                self.assertEqual(npu["cpu_affinity"], [4, 5, 6, 7])
+                if name == "varied":
+                    self.assertTrue(all(len(r["bucket_calls"]) == 2 for r in npu["order"]))
+
     def test_mixed_and_paused_requests(self):
         settings = load_pinned_settings(MIXED)
         for name, subset, delay, passing, changed in [
