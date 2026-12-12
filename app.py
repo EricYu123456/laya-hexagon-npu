@@ -107,6 +107,10 @@ async def lifespan(app):
             readiness['per_question'] = True
         if candidate.npu_stats.get('sustained'):
             readiness['sustained'] = True
+        if 'arm_head' in candidate.npu_stats:
+            if candidate.npu_stats['arm_head']['calls'] < 1:
+                raise RuntimeError('Arm decision layer warmup did not run')
+            readiness['arm_head_sha256'] = candidate.fidelity_metadata()['arm_head_sha256']
     agent = candidate
     try:
         yield

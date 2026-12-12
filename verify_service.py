@@ -153,6 +153,7 @@ def main(argv=None):
         per_question = first.get('per_question', False)
         if expected is not None and (expected['candidate_assets'].get('per_question', False) is not per_question
                                      or expected['candidate_assets'].get('sustained', False) is not first.get('sustained', False)
+                                     or expected['candidate_assets'].get('arm_head_sha256') != first.get('arm_head_sha256')
                                      or expected['candidate_assets']['supported_buckets'] != first['supported_buckets']):
             raise ValueError('Service graph selection or performance mode differs from standalone report')
         invalid = [

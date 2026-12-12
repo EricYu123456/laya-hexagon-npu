@@ -81,6 +81,9 @@ def check_encoder(npu):
                 raise ValueError("Inconsistent timing breakdown")
     if dict(counts) != counters["bucket_calls"] or sum(counts.values()) != counters["npu_calls"]:
         raise ValueError("Aggregate NPU calls differ from recorded predictions")
+    if "arm_head" in counters and (counters["arm_head"]["calls"] != len(npu["order"])
+                                   or counters["arm_head"]["rows"] < sum(counts.values())):
+        raise ValueError("Incomplete Arm decision layer execution")
 
 
 def audit(data, cases, expected=None):

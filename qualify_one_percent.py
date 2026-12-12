@@ -85,6 +85,11 @@ def bucket_calls(tokens, buckets, *, per_question=False):
 
 
 def check_routing(plan):
+    if "arm_head_sha256" in plan:
+        digest = plan["arm_head_sha256"]
+        require(plan.get("selected_head") is True and is_sha256(digest)
+                and plan.get("harness_sha256", {}).get("npu/liblaya_arm_projection.so") == digest,
+                "Arm head requires selected queries and a frozen projection library")
     per_question = plan.get("per_question", False)
     require(type(per_question) is bool, "Invalid per-question setting")
     sustained = plan.get("sustained", False)
@@ -222,6 +227,7 @@ def prepare(args):
     require(common_model["model.safetensors"]["sha256"] == manifest["checkpoint_sha256"], "Candidate uses another checkpoint")
     heldout = read_json(ROOT / "reports/evaluation-plans/typed-decisions-heldout.json")
     selected_head = boolean_setting("LAYA_NPU_SELECTED_HEAD", False)
+    arm_head = boolean_setting("LAYA_NPU_ARM_HEAD", False)
     mapped_checkpoint = boolean_setting("LAYA_NPU_MAPPED_CHECKPOINT", False)
     groups = []
     if os.environ.get("LAYA_NPU_SHARED_CONTEXT"):
@@ -242,12 +248,15 @@ def prepare(args):
             "shared_contexts": groups,
             "per_question": boolean_setting("LAYA_NPU_PER_QUESTION", False),
             "sustained": boolean_setting("LAYA_NPU_SUSTAINED", False),
-            "harness_sha256": {p: sha256_file(ROOT / p) for p in qualification_sources(selected_head, mapped_checkpoint, groups)},
+            "harness_sha256": {p: sha256_file(ROOT / p)
+                               for p in qualification_sources(selected_head, mapped_checkpoint, groups, arm_head)},
             "suites": entries,
             "subsets": {"typed-historical-heldout": {"suite": "typed-decisions-full", "indices": heldout["selection"]},
                         "typed-development": {"suite": "typed-decisions-full", "indices": list(range(1, 400, 25))},
                         "legacy-accuracy-probes": {"suite": "legacy", "indices": list(range(4))},
                         "legacy-service-requests": {"suite": "legacy", "indices": list(range(4, 7))}}}
+    if arm_head:
+        plan["arm_head_sha256"] = plan["harness_sha256"]["npu/liblaya_arm_projection.so"]
     check_routing(plan)
     write_json(output / "qualification-plan.json", plan)
     print(f"Frozen {len(entries)} complete suites / {sum(e['decisions'] for e in entries)} decisions in {output}")
@@ -302,10 +311,12 @@ def frozen_manifest(plan, directory):
     return manifest
 
 
-def qualification_sources(selected_head, mapped_checkpoint, groups):
+def qualification_sources(selected_head, mapped_checkpoint, groups, arm_head=False):
     sources = list(HARNESS)
     if selected_head:
         sources.append("npu/selected_head.py")
+    if arm_head:
+        sources.extend(["npu/arm_head.py", "npu/arm_projection.c", "npu/liblaya_arm_projection.so"])
     if mapped_checkpoint:
         sources.append("npu/mapped_checkpoint.py")
     if groups:
@@ -320,7 +331,8 @@ def validate_live_assets(plan):
     if groups:
         from npu.shared_context import group_record
         require([group_record(Path(item["directory"])) for item in groups] == groups, "Shared context receipts changed")
-    sources = qualification_sources(plan.get("selected_head", False), plan.get("mapped_checkpoint", False), groups)
+    sources = qualification_sources(plan.get("selected_head", False), plan.get("mapped_checkpoint", False), groups,
+                                    "arm_head_sha256" in plan)
     require({p: sha256_file(ROOT / p) for p in sources} == plan["harness_sha256"], "Frozen inference/audit code changed")
 
 
@@ -345,6 +357,7 @@ def audit_suite(entry, plan, directory):
             and assets.get("manifest", {}).get("model_sha256") == graphs, "Manifest binding differs")
     require(assets["manifest"] == frozen_manifest(plan, directory), "Candidate embedded manifest differs from frozen evidence")
     require(assets.get("selected_head", False) is plan.get("selected_head", False), "Selected-head setting differs")
+    require(assets.get("arm_head_sha256") == plan.get("arm_head_sha256"), "Arm projection library differs")
     require(assets.get("mapped_checkpoint", False) is plan.get("mapped_checkpoint", False), "Checkpoint loader differs")
     require(assets.get("shared_contexts", []) == plan.get("shared_contexts", []), "Shared context evidence differs")
     check_routing(plan)
@@ -377,6 +390,12 @@ def audit_suite(entry, plan, directory):
     if per_question or plan.get("sustained"):
         require(stats.get("session_evictions") == 0 and stats.get("session_creations") == len(buckets),
                 "Pinned inference reloaded a session")
+    if "arm_head_sha256" in plan:
+        arm = stats.get("arm_head") or {}
+        require(arm.get("calls") == len(suite) and arm.get("rows", 0) >= len(all_metrics),
+                "Missing Arm decision layer execution")
+    else:
+        require("arm_head" not in stats, "Unexpected Arm decision layer")
     if plan.get("selected_head"):
         head = stats.get("selected_head") or {}
         require(head.get("calls", 0) > 0 and 0 < head.get("selected_query_rows", 0) < head.get("full_query_rows", 0),
@@ -455,6 +474,7 @@ def run(args):
     env = os.environ.copy()
     env.update(LAYA_NPU_MANIFEST=plan["manifest_path"], LAYA_NPU_CONTEXT_CACHE="1",
                LAYA_NPU_SELECTED_HEAD="1" if plan.get("selected_head") else "0",
+               LAYA_NPU_ARM_HEAD="1" if plan.get("arm_head_sha256") else "0",
                LAYA_NPU_PER_QUESTION="1" if plan.get("per_question") else "0",
                LAYA_NPU_SUSTAINED="1" if plan.get("sustained") else "0",
                LAYA_NPU_MAPPED_CHECKPOINT="1" if plan.get("mapped_checkpoint") else "0",

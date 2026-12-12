@@ -28,6 +28,8 @@ def pinned_settings(assets, counters):
     buckets = assets["supported_buckets"]
     if assets.get("sustained", False) is not counters.get("sustained", False):
         raise ValueError("Inconsistent sustained setting in pinned NPU report")
+    if ("arm_head_sha256" in assets) != ("arm_head" in counters):
+        raise ValueError("Inconsistent Arm head setting in pinned NPU report")
     groups = [{k: g[k] for k in ("buckets", "build_sha256", "verification_sha256")}
               for g in assets.get("shared_contexts", [])]
     if (not buckets or sorted(b for g in groups for b in g["buckets"]) != sorted(buckets)
@@ -41,6 +43,7 @@ def pinned_settings(assets, counters):
         "shared_contexts": groups,
         "resident_session_limit": counters["resident_session_limit"],
         **({"sustained": True} if assets.get("sustained") else {}),
+        **({"arm_head_sha256": assets["arm_head_sha256"]} if "arm_head_sha256" in assets else {}),
         **{flag: assets.get(flag, False) for flag in ("mapped_checkpoint", "selected_head", "per_question")},
     }
 

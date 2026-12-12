@@ -114,7 +114,12 @@ def context_plan(paths, metadata, hashes, model_dir):
     from npu.fidelity_runtime import boolean_setting, qnn_backend_identity, validate_correction_backend
 
     flags = {key: boolean_setting("LAYA_NPU_" + key, False)
-             for key in ("MAPPED_CHECKPOINT", "SELECTED_HEAD", "PER_QUESTION", "SUSTAINED")}
+             for key in ("MAPPED_CHECKPOINT", "SELECTED_HEAD", "PER_QUESTION", "SUSTAINED", "ARM_HEAD")}
+    if flags["ARM_HEAD"]:
+        if not flags["SELECTED_HEAD"]:
+            raise ValueError("LAYA_NPU_ARM_HEAD requires LAYA_NPU_SELECTED_HEAD=1")
+        from npu.arm_head import load_kernel
+        load_kernel()
     limit = int(os.environ.get("LAYA_NPU_RESIDENT_SESSIONS", "1"))
     adapter = QNNEncoder(_config_only_encoder(model_dir), paths, model_hashes=hashes, resident_limit=limit,
                          correction_metadata=metadata.get("htp_conv_offset_correction"), sustained=flags["SUSTAINED"])

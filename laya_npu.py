@@ -379,6 +379,9 @@ class NPUAgent:
 
     def __init__(self, model_id_or_path="models/multilingual", manifest_path=None):
         selected_head = boolean_setting("LAYA_NPU_SELECTED_HEAD", False)
+        arm_head = boolean_setting("LAYA_NPU_ARM_HEAD", False)
+        if arm_head and not selected_head:
+            raise ValueError("LAYA_NPU_ARM_HEAD requires LAYA_NPU_SELECTED_HEAD=1")
         sustained = boolean_setting("LAYA_NPU_SUSTAINED", False)
         shared = os.environ.get("LAYA_NPU_SHARED_CONTEXT")
         if sustained and not shared:
@@ -421,6 +424,11 @@ class NPUAgent:
             from npu.selected_head import install_selected_head
             adapter.stats["selected_head"] = install_selected_head(self._agent.model)
             self._fidelity_metadata["selected_head"] = True
+            if arm_head:
+                from npu.arm_head import install
+                stats, digest = install(self._agent.model)
+                adapter.stats["arm_head"] = stats
+                self._fidelity_metadata["arm_head_sha256"] = digest
         # The checkpoint's full encoder was needed for upstream architecture and
         # weight validation; retain only its embedding module after replacement.
         del encoder
