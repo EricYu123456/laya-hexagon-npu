@@ -1,0 +1,182 @@
+{
+  "all": {
+    "questions": 3263,
+    "before": {
+      "mismatches": 15,
+      "misses": 424,
+      "mean_tv": 0.004890811995204781,
+      "p95_tv": 0.01549158015801583,
+      "max_tv": 0.10159999999999991
+    },
+    "after": {
+      "mismatches": 19,
+      "misses": 404,
+      "mean_tv": 0.004815240019751543,
+      "p95_tv": 0.01530163111923158,
+      "max_tv": 0.10429999999999995
+    },
+    "newly_passing": 98,
+    "newly_failing": 78,
+    "failed_both": 326
+  },
+  "tokens_193_384": {
+    "questions": 1138,
+    "before": {
+      "mismatches": 10,
+      "misses": 132,
+      "mean_tv": 0.004680746077597671,
+      "p95_tv": 0.01571633463346334,
+      "max_tv": 0.10159999999999991
+    },
+    "after": {
+      "mismatches": 10,
+      "misses": 130,
+      "mean_tv": 0.004633549597434694,
+      "p95_tv": 0.014707532253225351,
+      "max_tv": 0.10429999999999995
+    },
+    "newly_passing": 25,
+    "newly_failing": 23,
+    "failed_both": 107
+  },
+  "tokens_1_64": {
+    "questions": 19,
+    "before": {
+      "mismatches": 0,
+      "misses": 0,
+      "mean_tv": 0.0016994726843105185,
+      "p95_tv": 0.00869999999999993,
+      "max_tv": 0.00869999999999993
+    },
+    "after": {
+      "mismatches": 0,
+      "misses": 0,
+      "mean_tv": 0.0015421021055789157,
+      "p95_tv": 0.007900000000000018,
+      "max_tv": 0.007900000000000018
+    },
+    "newly_passing": 0,
+    "newly_failing": 0,
+    "failed_both": 0
+  },
+  "tokens_385_768": {
+    "questions": 403,
+    "before": {
+      "mismatches": 1,
+      "misses": 49,
+      "mean_tv": 0.0054086288412671345,
+      "p95_tv": 0.016290000000000006,
+      "max_tv": 0.06333865386538651
+    },
+    "after": {
+      "mismatches": 2,
+      "misses": 44,
+      "mean_tv": 0.005096928618100505,
+      "p95_tv": 0.014596039603960428,
+      "max_tv": 0.06243865386538648
+    },
+    "newly_passing": 12,
+    "newly_failing": 7,
+    "failed_both": 37
+  },
+  "tokens_65_192": {
+    "questions": 1619,
+    "before": {
+      "mismatches": 4,
+      "misses": 236,
+      "mean_tv": 0.004950416799527556,
+      "p95_tv": 0.015428525991685213,
+      "max_tv": 0.07150715071507156
+    },
+    "after": {
+      "mismatches": 7,
+      "misses": 221,
+      "mean_tv": 0.004906618405618523,
+      "p95_tv": 0.015910882875008796,
+      "max_tv": 0.07154164071541642
+    },
+    "newly_passing": 61,
+    "newly_failing": 46,
+    "failed_both": 175
+  },
+  "tokens_769_1024": {
+    "questions": 84,
+    "before": {
+      "mismatches": 0,
+      "misses": 7,
+      "mean_tv": 0.0048254559711831254,
+      "p95_tv": 0.010200867086708653,
+      "max_tv": 0.05495010501050102
+    },
+    "after": {
+      "mismatches": 0,
+      "misses": 9,
+      "mean_tv": 0.0049044210806156365,
+      "p95_tv": 0.01051130773136305,
+      "max_tv": 0.05335010501050105
+    },
+    "newly_passing": 0,
+    "newly_failing": 2,
+    "failed_both": 7
+  },
+  "type_choice": {
+    "questions": 1790,
+    "before": {
+      "mismatches": 8,
+      "misses": 269,
+      "mean_tv": 0.005159523254387627,
+      "p95_tv": 0.016809999999999947,
+      "max_tv": 0.07150715071507156
+    },
+    "after": {
+      "mismatches": 10,
+      "misses": 264,
+      "mean_tv": 0.005098263199426835,
+      "p95_tv": 0.01661381738173818,
+      "max_tv": 0.07154164071541642
+    },
+    "newly_passing": 64,
+    "newly_failing": 59,
+    "failed_both": 205
+  },
+  "type_noul": {
+    "questions": 639,
+    "before": {
+      "mismatches": 0,
+      "misses": 45,
+      "mean_tv": 0.002927543035993738,
+      "p95_tv": 0.011539999999999988,
+      "max_tv": 0.10159999999999991
+    },
+    "after": {
+      "mismatches": 1,
+      "misses": 37,
+      "mean_tv": 0.002838497652582159,
+      "p95_tv": 0.01060999999999998,
+      "max_tv": 0.10429999999999995
+    },
+    "newly_passing": 17,
+    "newly_failing": 9,
+    "failed_both": 28
+  },
+  "type_score": {
+    "questions": 834,
+    "before": {
+      "mismatches": 7,
+      "misses": 110,
+      "mean_tv": 0.005818312847721041,
+      "p95_tv": 0.016434999999999995,
+      "max_tv": 0.05495010501050102
+    },
+    "after": {
+      "mismatches": 8,
+      "misses": 103,
+      "mean_tv": 0.005722346591696946,
+      "p95_tv": 0.015240936022959357,
+      "max_tv": 0.05335010501050105
+    },
+    "newly_passing": 17,
+    "newly_failing": 10,
+    "failed_both": 93
+  }
+}

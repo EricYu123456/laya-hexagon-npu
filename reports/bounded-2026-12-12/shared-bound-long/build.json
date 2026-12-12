@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "target": {
+    "htp_arch": "68",
+    "soc_model": "35",
+    "vtcm_mb": "2"
+  },
+  "onnxruntime": "1.30.0",
+  "onnxruntime_qnn": "2.5.0",
+  "host_backend_sha256": "c45a025c3b2e2e23c95d7592fe66fbfde70ce207c2f1985308f918a3763aa5e2",
+  "graph_sha256": {
+    "768": "60cc1e924e03b91f1427ec23f3373ed775ad070f329d39914b23d960bb00b981",
+    "1024": "32824c74f89b84f3e7efbeb63196b5e0566c8312ffb2d10dd3f8d10d49a3182a"
+  },
+  "files": {
+    "backbone_1024_a16w8-ctx.onnx": "8bd5a0f9c06a0c5d9a3f98ae13853993773c4b1f1a700ab1cc246987b8463304",
+    "backbone_768_a16w8-ctx.onnx": "080119d2520ba6b3d77e924de488bbd155842a5a4d67155beea9decedb1a6f5e",
+    "backbone_768_a16w8-ctx_qnn.bin": "709daaa39d9e249d6003ed3506b7eafa577d769b78f68cf3eea6738cc3d8e776"
+  }
+}

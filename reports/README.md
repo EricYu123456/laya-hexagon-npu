@@ -1,5 +1,11 @@
 # Recorded fidelity experiments
 
+## December 12 speed and per-question fidelity
+
+The [resident workload](pinned-2026-12-12/), [graph changes](transitions-2026-12-12/), [mixed question lengths](routing-2026-12-12/), [idle time](power-2026-12-12/) and [bounded residuals](bounded-2026-12-12/) reports use same-board CPU comparisons. The strict goal requires a matching decision and TV below 1% on every question, plus at least 2× speedup on each timed case. The historical suite gate uses averages. A pass on that gate can still include large individual differences.
+
+Use [the offline timing audit](../docs/pi-latency.md#check-an-archived-resident-run-on-a-laptop) to replay individual timings and [compare_answers.py](compare_answers.py) to count the questions that gained or lost agreement between two audited archives.
+
 ## October 3 precision qualification
 
 [qualification-2026-10-03](qualification-2026-10-03/README.md) preserves the completed

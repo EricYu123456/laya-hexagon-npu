@@ -1,0 +1,37 @@
+{
+  "backend": {
+    "backend_sha256": "2d036a256fd3d900500056d410507017527b7ddfb3599f89e1be2f27c71a7182",
+    "htp_arch": 68,
+    "onnxruntime": "1.30.0",
+    "onnxruntime_qnn": "2.5.0",
+    "skel_sha256": "23257c721411da2d758a4757c80a14999acfebdec30916c1e7330f85c7b77d85",
+    "stub_sha256": "737b5bb0c1f51fef665c41f35fecae713ca8d2456a45c229b2cef7c299f4db23"
+  },
+  "build_sha256": "16e057556b1ac86649096ff1efb3c9c8e1098b6d67d5183aadf68922bffaf172",
+  "graph_sha256": {
+    "1024": "32824c74f89b84f3e7efbeb63196b5e0566c8312ffb2d10dd3f8d10d49a3182a",
+    "768": "60cc1e924e03b91f1427ec23f3373ed775ad070f329d39914b23d960bb00b981"
+  },
+  "host_references": {
+    "1024": {
+      "build_sha256": "6cea0b701bd6e2477ab6e8efbc202a2364e41acdca365d80e839e8ebbc415d74",
+      "context_sha256": "4ad1586e7c10de64a40165a09c433c430bacf31a33dfeb3c58f33c27710cc13a"
+    },
+    "768": {
+      "build_sha256": "0a4aa217ee383c4f528775cb9e87046a1b9e4000a8960eaab8bf8ef49b27ecd4",
+      "context_sha256": "b8846dd0972edf0b51e237e403a91b37e4ed600a72d9f6b9d368af93f19ebe19"
+    }
+  },
+  "probes": {
+    "1024": {
+      "1": "d527f5f418ada6a779a6bf38cfe96366fd85249b196201e5af40064bdf18bff9",
+      "1024": "b371846d6af77c52d11a67592c00934ea51e9b42eea992e6825b7140b04fa0af",
+      "682": "31c6472d4112ecbc1baa41e7343f38df8ecfdfe80eebe03cb10506d4edb963d3"
+    },
+    "768": {
+      "1": "c18a4135d00cc9dde0c8bcf223208ae2161be6d470e9022222d07216f017a1e8",
+      "512": "4a37ee2d50a539940871d6445ca64cc20776f9e4b3dac1994dada893244bc5df",
+      "768": "a384653d9ffb9e411a93582f368b1ed6eb5f36bc59ae1074e74f3ad8221d6f4d"
+    }
+  }
+}

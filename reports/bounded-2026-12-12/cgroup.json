@@ -1,0 +1,26 @@
+{
+  "v5-latency": {
+    "cgroup_peak_bytes": 3563790336,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "suites-original": {
+    "cgroup_peak_bytes": 3027718144,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "suites-bound": {
+    "cgroup_peak_bytes": 3043479552,
+    "max": 0,
+    "oom": 0,
+    "oom_kill": 0
+  },
+  "v5-verify-groups": {
+    "cgroup_peak_bytes": 4294967296,
+    "max": 2103,
+    "oom": 0,
+    "oom_kill": 0
+  }
+}

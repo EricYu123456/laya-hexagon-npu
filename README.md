@@ -12,6 +12,8 @@ The qualified graph set meets **≤1% decision mismatch and ≤1% mean total var
 
 ## Highlights
 
+The **per-answer** target is stricter than the suite averages above. The [six pinned graphs](reports/pinned-2026-12-12/) had 424 of 3,263 answers with a decision change or at least 1% TV. [Bounding residual ranges](reports/bounded-2026-12-12/) lowered that count to 404 but increased decision changes from 15 to 19. The experiment stays opt-in.
+
 - **Strict NPU encoder:** the 22-layer ModernBERT encoder runs through QNN HTP; unsupported execution fails instead of silently falling back to a CPU provider.
 - **Original input capacity:** preserves Laya's 1024-token sequence and 256-token question/head budgets, using 768- and 1024-token graphs without imposing extra truncation.
 - **Multilingual structured decisions:** supports `choice`, `noul` and `score`, including English, Traditional Chinese and Simplified Chinese evaluation.
@@ -248,6 +250,8 @@ The HTTP API accepts **1–4 questions**, **2–12 options for choice/score**, a
 - [Compile a QNN context on WSL2 and verify it on the Pi](docs/host-contexts.md)
 - [Deployment, verification and rollback](docs/deployment.md)
 - [Measure same-board CPU and NPU latency](docs/pi-latency.md)
+- [Plan fixed graph lengths for your traffic](docs/pi-latency.md#choose-lengths-before-compiling)
+- [Test the optional Arm decision layer](docs/arm-head.md)
 - [Fidelity methodology and reproducible evaluations](docs/fidelity-method.md)
 - [One-percent historical qualification](docs/one-percent-qualification.md)
 - [Recorded reports and raw outputs](reports/README.md)
