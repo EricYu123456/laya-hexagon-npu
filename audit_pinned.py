@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 from pathlib import Path
+from statistics import median
 
 from benchmark_fidelity import json_hash, summarize_values
 from benchmark_latency import (
@@ -160,6 +161,31 @@ def selection_times(order):
             "repeated_ms": summarize_values(timings["repeated"]), "unclassified_requests": skipped}
 
 
+def trace_summary(report):
+    """Summarize traced predictions per worker and case, excluding warmups."""
+    if not report.get("trace_encoder"):
+        return {}
+    results = {}
+    for backend, worker in report["measurements"].items():
+        cases = defaultdict(list)
+        for row in worker["order"]:
+            if not row["warmup"]:
+                cases[row["case"]].append(row)
+        results[backend] = {}
+        for key, rows in cases.items():
+            results[backend][key] = {
+                "predictions": len(rows),
+                "median_before_encoder_ms": median(row["cpu_split_ms"]["before_encoder"] for row in rows),
+                "median_after_encoder_ms": median(row["cpu_split_ms"]["after_encoder"] for row in rows),
+                "median_encoder_ms": median(
+                    row["elapsed_ms"] - sum(row["cpu_split_ms"].values()) for row in rows
+                ),
+                "major_faults": sum(row["page_faults"]["major"] for row in rows),
+                "minor_faults": sum(row["page_faults"]["minor"] for row in rows),
+            }
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="JSON or JSON.gz produced by benchmark_latency.py")
@@ -184,8 +210,11 @@ def main():
     passed = sum(r["passes_every_question_and_speed"] for r in rows)
     status = int(args.require_every_question and passed != len(rows))
     if args.json:
-        print(json.dumps({"startup_seconds": startup, "session_loads_during_predictions": 0,
-                          "selection": timing, "cases_passing": passed, "cases": rows}, indent=2, allow_nan=False))
+        payload = {"startup_seconds": startup, "session_loads_during_predictions": 0,
+                   "selection": timing, "cases_passing": passed, "cases": rows}
+        if report.get("trace_encoder"):
+            payload["encoder_trace"] = trace_summary(report)
+        print(json.dumps(payload, indent=2, allow_nan=False))
         return status
     for row in rows:
         result = "PASS" if row["passes_every_question_and_speed"] else "MISS"

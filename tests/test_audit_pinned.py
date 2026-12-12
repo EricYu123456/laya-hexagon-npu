@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from audit_pinned import audit, read_report, selection_times
+from audit_pinned import audit, read_report, selection_times, trace_summary
 from benchmark_latency import EncoderTrace, load_pinned_settings, load_plan
 
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
@@ -57,6 +57,15 @@ class PinnedAuditTests(unittest.TestCase):
                 row.update(encoder_calls=1, cpu_split_ms={"before_encoder": 0.1, "after_encoder": 1.0},
                            page_faults={"minor": 22, "major": 0})
         audit(data, self.plan)
+        self.assertEqual(trace_summary(self.data), {})
+        for backend in ("cpu", "npu"):
+            summary = trace_summary(data)[backend]["alarm"]
+            self.assertEqual(summary["predictions"], 18)
+            self.assertEqual(summary["minor_faults"], 18 * 22)
+            self.assertEqual(summary["major_faults"], 0)
+            self.assertEqual(summary["median_before_encoder_ms"], 0.1)
+            self.assertEqual(summary["median_after_encoder_ms"], 1)
+            self.assertGreater(summary["median_encoder_ms"], 0)
         for backend, field, value in [
             ("cpu", "page_faults", {"major": -1, "minor": 0}),
             ("cpu", "encoder_calls", 0),

@@ -54,6 +54,8 @@ For a closer look at pauses, add `--trace-encoder` to both runs and keep the sam
 
 The optional `page_faults` counts cover the worker process during the prediction, excluding the pause. A minor fault can be resolved without reading a page from storage. A major fault requires I/O. Counts alone cannot identify the file, distinguish CPU clock changes from scheduling delays, or assign a cause to an individual slowdown. The offline audit checks trace coverage, nonnegative counts and the time bounds on both workers, including warmups.
 
+Use `audit_pinned.py --json` with the same input plan and case selection. For a traced run, `encoder_trace` includes median time before, inside and after the encoder, plus total major and minor faults per case for each worker. The summary excludes warmups. Each median is computed independently, so adding them may differ from the median prediction time.
+
 Set `LAYA_NPU_SELECTED_HEAD=1` to evaluate a shorter final step in the FP32 CPU decision head. Laya reads the summary token at position zero and the option markers from the last Transformer layer. This setting computes those query rows while keeping all input keys and values available to attention. Upstream Laya still scores the options and formats its answers. The original full head is the default. Different FP32 kernel reduction orders can change the last digits, so run the fidelity qualification with the same setting. New qualification plans record the head choice, its code hash when enabled, and the resident-session limit.
 
 ### Choose lengths before compiling
