@@ -94,11 +94,11 @@ def main():
         requests = json.loads(args.lengths.read_text(encoding="utf-8"))
         costs = None
         if args.profile is not None:
-            from npu.profile_buckets import encoder_costs
-            costs = encoder_costs(json.loads(args.profile.read_text(encoding="utf-8")))
+            from npu.profile_buckets import encoder_costs, read_profile
+            costs = encoder_costs(read_profile(args.profile))
         result = plan(requests, args.candidates, args.max_graphs, keep=args.keep,
                       per_question=args.per_question, encoder_ns=costs)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, EOFError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
 

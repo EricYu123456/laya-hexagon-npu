@@ -1,9 +1,13 @@
 """Validate encoder profiling independently of QNN or a model checkpoint."""
 from copy import deepcopy
+import gzip
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from benchmark_latency import transition_cycle
-from npu.profile_buckets import encoder_costs
+from npu.profile_buckets import encoder_costs, read_profile, summarize
 
 
 def example():
@@ -26,6 +30,19 @@ def example():
 class ProfileTests(unittest.TestCase):
     def test_median_excludes_warmup(self):
         self.assertEqual(encoder_costs(example()), {168: 1681, 192: 1921, 1024: 10241})
+
+    def test_summary_compares_each_destination_with_its_own_repeats(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "measurements.json.gz"
+            path.write_bytes(gzip.compress(json.dumps(example()).encode()))
+            summary = summarize(read_profile(path))
+        self.assertEqual(summary["selection_ms"]["changed"]["count"], 12)
+        self.assertEqual(summary["selection_ms"]["repeated"]["count"], 6)
+        self.assertEqual(summary["selection_ms"]["changed"]["p95"], 4e-6)
+        for key, times in summary["encoder_ms_by_destination"].items():
+            self.assertEqual(times["changed"]["count"], 4)
+            self.assertEqual(times["repeated"]["count"], 2)
+            self.assertEqual(times["median_ms"], (int(key) * 10 + 1) / 1e6)
 
     def test_refuse_incomplete_inconsistent_or_reloaded_profiles(self):
         source = example()

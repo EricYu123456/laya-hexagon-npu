@@ -2,12 +2,21 @@
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
 from statistics import median
 import time
+
+from benchmark_fidelity import summarize_values
+
+
+def read_profile(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as stream:
+        return json.load(stream)
 
 
 def encoder_costs(profile):
@@ -47,6 +56,25 @@ def encoder_costs(profile):
         return {b: round(median(timings[b])) for b in widths}
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Invalid encoder profile structure") from error
+
+
+def summarize(profile):
+    """Separate host graph selection from the complete timed encoder calls."""
+    costs = encoder_costs(profile)
+    selection = {"changed": [], "repeated": []}
+    by_graph = {b: {"changed": [], "repeated": []} for b in costs}
+    for row in profile["samples"]:
+        kind = "repeated" if row["from"] == row["to"] else "changed"
+        selection[kind].append(row["selection_ns"] / 1e6)
+        by_graph[row["to"]][kind].append(row["encoder_ns"] / 1e6)
+    return {
+        "selection_ms": {name: summarize_values(values) for name, values in selection.items()},
+        "encoder_ms_by_destination": {
+            str(b): {"median_ms": costs[b] / 1e6,
+                     **{name: summarize_values(values) for name, values in times.items()}}
+            for b, times in by_graph.items()
+        },
+    }
 
 
 def measure(agent, rounds):
@@ -108,12 +136,20 @@ def main():
     parser.add_argument("--model-dir", type=Path, default=Path("models/multilingual"))
     parser.add_argument("--rounds", type=int, default=1, help="One round visits every ordered pair once")
     parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--output", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path, help="Run on the Pi and save the raw measurements as JSON")
+    mode.add_argument("--summarize", type=Path, help="Audit a JSON or JSON.gz profile offline and print timings")
     args = parser.parse_args()
+    if args.summarize:
+        try:
+            print(json.dumps(summarize(read_profile(args.summarize)), indent=2, allow_nan=False))
+        except (ValueError, OSError, EOFError) as exc:
+            parser.error(str(exc))
+        return
     if args.rounds < 1 or args.threads < 1:
         parser.error("Rounds and threads must be positive")
-    if args.output.exists():
-        parser.error("Use a fresh output path")
+    if args.output.exists() or args.output.suffix == ".gz":
+        parser.error("Use a fresh, uncompressed output path")
     if os.environ.get("LAYA_NPU_SKIP_BUCKETS") or not os.environ.get("LAYA_NPU_SHARED_CONTEXT"):
         parser.error("Pin all graphs and unset LAYA_NPU_SKIP_BUCKETS before profiling")
 

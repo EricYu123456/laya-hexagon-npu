@@ -81,12 +81,15 @@ Padding is a proxy for work. A 168-token graph can take more time on the acceler
 ```bash
 unset LAYA_NPU_SKIP_BUCKETS
 taskset -c 4-7 python -m npu.profile_buckets --rounds 3 --output .work/encoder.json
+python -m npu.profile_buckets --summarize .work/encoder.json
 python -m npu.plan_buckets .work/lengths.json \
   --candidates 56 168 192 200 288 384 448 512 768 1024 \
   --max-graphs 6 --per-question --profile .work/encoder.json
 ```
 
 The profiler requires all candidate graphs to be resident. It warms up each graph once, then exercises every ordered pair, including repeats, once per round. Ten graphs and three rounds mean 10 warmups and 300 timed encoder calls. Each destination gets the same synthetic tokens on every visit. The profiler checks that the output bytes match its own warmup across transitions and rejects reloads. This checks repeatability. It does not compare answers to native Laya.
+
+The offline `--summarize` command accepts plain or compressed JSON. It verifies the recorded transitions and counters, then separates the host's selection time from the duration of the entire encoder call. For each destination graph, compare `changed` with `repeated` to hold input length constant. With three rounds each destination has just three repeated samples, so small differences should be treated cautiously.
 
 The profile records the selection and ONNX Runtime times inside each encoder call. The planner uses the median **whole encoder time** for each length, including input preparation and output copying. Its estimate adds those medians over the sample. It excludes startup, tokenization and the decision head, and assumes the same cost regardless of the preceding graph or actual padding. The optimum for a small sample can omit graphs used by other traffic. Do not apply the planner's output automatically.
 
