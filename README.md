@@ -182,6 +182,7 @@ The following experiments compare complete predictions against native CPU Laya o
 | Workload | Measured result | Main trade-off |
 | --- | --- | --- |
 | [Four short requests, 16–38 tokens](reports/arm-2026-12-12/) | 2.71–2.95×, all four met both targets | Uses the optional Arm decision layer |
+| [Seven mixed requests, nine resident graphs](reports/wide-2026-12-12/) | 2.25–2.70×, four of seven met both targets | 27.36 s startup, full qualification pending |
 | [Seven mixed requests, ten resident graphs](reports/resident-2026-12-12/) | 1.93–2.57×, four of seven met both targets | 25.16 s startup, some jobs reached the 4 GiB memory limit |
 | [Seven mixed requests, six resident graphs](reports/pinned-2026-12-12/) | Three of seven met both targets, zero reloads in 35 predictions | 23.32 s startup, 2.13 GiB peak |
 | [All 36 pairs of six lengths](reports/transitions-2026-12-12/) | Median graph selection 0.0071 ms over 90 changes, zero reloads | End-to-end speed still depends on the destination graph |

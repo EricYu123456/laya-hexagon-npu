@@ -1,6 +1,26 @@
 # Nine resident graphs with additional 352- and 640-token lengths
 
-The [two-case comparison](p12-medium-only.json.gz) ran both multi-question requests above 2× on Rubik Pi 3. Neither met the strict per-answer fidelity goal. The ten decisions matched native Laya, but five probability distributions differed by at least 1% total variation (TV). This configuration has not run the full nine-suite qualification.
+All seven [mixed requests](p12-mixed.json.gz) ran at least twice as fast as native CPU Laya on Rubik Pi 3. **Four of seven met both goals.** All 20 decisions matched. Six answers in the three five-question cases reached or exceeded 1% total variation (TV), the amount of probability mass that moved between options. This nine-graph configuration has not run the full nine-suite qualification.
+
+## Seven mixed requests
+
+| Request | Native CPU (ms) | NPU (ms) | Speedup | Maximum TV | Meets both |
+| --- | ---: | ---: | ---: | ---: | :---: |
+| Alarm, 166 tokens | 899 | 379 | 2.37× | <0.001% | Yes |
+| Refund, 51 + 47 tokens | 617 | 229 | 2.70× | 0.060% | Yes |
+| Card routing, 199 tokens | 1,036 | 442 | 2.34× | 0.281% | Yes |
+| Five questions up to 181 tokens | 3,959 | 1,761 | 2.25× | 1.358% | No |
+| Five questions up to 630 tokens | 16,673 | 6,727 | 2.48× | 4.574% | No |
+| Five questions up to 352 tokens | 8,245 | 3,223 | 2.56× | 1.080% | No |
+| Long action, 1024 tokens | 6,422 | 2,428 | 2.64× | 0.810% | Yes |
+
+Both workers used four threads on cores 4–7. Each case had a warmup and five timed predictions, alternating in the same order as the [ten-graph comparison](../resident-2026-12-12/). Speedups divide complete prediction medians before rounding. The NPU ran first and reused its sessions for all 35 timed requests. Startup took 27.36 seconds and is excluded. The job reached its 4 GiB limit with no out-of-memory kill.
+
+Changing from the ten-graph to the nine-graph configuration brought the 630-token case from 8,531 to 6,727 ms and the 352-token case from 3,611 to 3,223 ms. The 630-token case still had 4.574% maximum TV. Inputs above 640 tokens were only sampled at length 1024 in this plan.
+
+## Separate two-case check
+
+The earlier [two-case comparison](p12-medium-only.json.gz) also ran both multi-question requests above 2×. Neither met the strict per-answer fidelity goal. The ten decisions matched native Laya, but five probability distributions differed by at least 1% TV.
 
 | Tokens per question | Graph × calls | CPU (ms) | NPU (ms) | Speedup | Maximum TV |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -20,6 +40,8 @@ The [ten-graph setup](../resident-2026-12-12/#reproduce-the-configuration) docum
 ```bash
 d=reports/wide-2026-12-12
 (cd "$d" && sha256sum -c SHA256SUMS)
+python audit_pinned.py "$d/p12-mixed.json.gz" --plan reports/evaluation-plans/pi-latency-all.json \
+  --expect-pinned "$d/p12-medium-only.json.gz"
 python audit_pinned.py "$d/p12-medium-only.json.gz" --plan reports/evaluation-plans/pi-latency-all.json \
   --cases typed-630 typed-352
 ```
